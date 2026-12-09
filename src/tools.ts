@@ -44,12 +44,19 @@ const numberRules = z.object({
   max: z.number().nullable().optional(),
   unit: z.string().max(12).nullable().optional().describe('Short unit label shown after the value, e.g. in, lb, pcs'),
 }).nullable().describe('Rules for a number question; null = any number');
+const requiredWhen = z.object({
+  question_id: z.string().uuid().describe('The parent question (same job, or same template for template questions)'),
+  op: z.enum(['answered', 'equals', 'in']),
+  value: z.union([z.string(), z.number(), z.boolean()]).optional().describe('For equals; true/false for a yes_no parent'),
+  values: z.array(z.union([z.string(), z.number(), z.boolean()])).optional().describe('For in: options the parent answer may be'),
+}).nullable().describe('Make the question required only while the parent question\'s answer matches. Ignored when is_required is true. null = no rule');
 
 const questionFields = {
   question_text: z.string().min(1),
   question_type: questionType,
   options: z.array(z.string()).optional().describe('Choices for single_choice / multi_choice'),
   validation: numberRules.optional(),
+  required_when: requiredWhen.optional(),
   is_required: z.boolean().optional().describe('Required answers block leaving the stage (or the location, for location-bound questions)'),
   allow_na: z.boolean().optional().describe('Let techs answer "N/A"'),
   display_order: z.number().int().optional(),
@@ -137,7 +144,7 @@ export const TOOLS: ToolDef[] = [
   } }),
   t({ name: 'get_question', title: 'Question detail', description: 'One process question.', method: 'GET', path: '/questions/{id}', scope: 'read', input: { id: uuid('Question id') }, readOnly: true }),
   t({ name: 'update_question', title: 'Edit a question', description: 'Edit a process question.', method: 'PATCH', path: '/questions/{id}', scope: 'write', input: {
-    id: uuid('Question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(),
+    id: uuid('Question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(), required_when: requiredWhen.optional(),
     is_required: z.boolean().optional(), allow_na: z.boolean().optional(), display_order: z.number().int().optional(),
     stage_id: stageId.nullable().optional(), location_id: z.string().uuid().nullable().optional(),
   }, idempotent: true }),
@@ -168,7 +175,7 @@ export const TOOLS: ToolDef[] = [
     id: uuid('Template id'), ...questionFields, template_location_id: z.string().uuid().nullable().optional(),
   } }),
   t({ name: 'update_template_question', title: 'Edit a template question', description: 'Edit a template question.', method: 'PATCH', path: '/template-questions/{id}', scope: 'write', input: {
-    id: uuid('Template question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(),
+    id: uuid('Template question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(), required_when: requiredWhen.optional(),
     is_required: z.boolean().optional(), allow_na: z.boolean().optional(), display_order: z.number().int().optional(),
     stage_id: stageId.nullable().optional(), template_location_id: z.string().uuid().nullable().optional(),
   }, idempotent: true }),
