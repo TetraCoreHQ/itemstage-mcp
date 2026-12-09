@@ -35,7 +35,7 @@ const paging = {
   offset: z.number().int().min(0).optional().describe('Rows to skip'),
 };
 const questionType = z.enum(['yes_no', 'single_choice', 'multi_choice', 'text', 'photo', 'file', 'number']);
-const stageId = z.number().int().min(1).max(4);
+const stageId = z.number().int().min(1).max(8);
 const answerValue = z.union([z.boolean(), z.string(), z.number(), z.array(z.string())])
   .describe('true/false for yes_no, text for text/single_choice, a number for number questions, string[] for multi_choice, or "N/A" where the question allows it');
 const numberRules = z.object({
@@ -74,10 +74,11 @@ export const TOOLS: ToolDef[] = [
     require_disposition: z.boolean().optional().describe('Require a disposition before an item can finish'),
     moves_require_scan: z.boolean().optional().describe('Techs move items by scanning the item and location labels only; owners/admins keep a manual move'),
     delivery_destinations: z.array(z.string().min(1).max(120)).max(50).optional().describe('"Delivered to" choices offered when an item arrives at a location that asks for a destination'),
+    stage_count: z.number().int().min(3).max(8).optional().describe('How many stages items move through (3 to 8, default 4). Refused while an item or question sits past the new count; compliance workspaces stay at 4'),
   }, idempotent: true }),
-  t({ name: 'list_stages', title: 'Stages', description: 'The four workflow stages with this workspace\'s names, descriptions, colours and minimum photo counts.', method: 'GET', path: '/stages', scope: 'read', input: {}, readOnly: true }),
-  t({ name: 'set_stage', title: 'Rename or configure a stage', description: 'Rename a stage (1-4), set its description, colour or the minimum number of photos required before an item can leave it.', method: 'PUT', path: '/stages/{order}', scope: 'admin', input: {
-    order: stageId.describe('Stage position 1-4'),
+  t({ name: 'list_stages', title: 'Stages', description: 'This workspace\'s workflow stages (3 to 8, default 4) with its names, descriptions, colours and minimum photo counts.', method: 'GET', path: '/stages', scope: 'read', input: {}, readOnly: true }),
+  t({ name: 'set_stage', title: 'Rename or configure a stage', description: 'Rename a stage (1 to the workspace stage count), set its description, colour or the minimum number of photos required before an item can leave it.', method: 'PUT', path: '/stages/{order}', scope: 'admin', input: {
+    order: stageId.describe('Stage position (1 to the workspace stage count)'),
     name: z.string().optional(), description: z.string().optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe('#rrggbb'),
     min_photos: z.number().int().min(0).max(20).optional(),
