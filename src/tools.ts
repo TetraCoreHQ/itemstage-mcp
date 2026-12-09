@@ -194,10 +194,10 @@ export const TOOLS: ToolDef[] = [
   // ── Items ────────────────────────────────────────────────────────────────
   t({ name: 'list_items', title: 'Items', description: 'List items across the workspace or in one job, with filters. Each item includes its stage, job, location path and photo count.', method: 'GET', path: '/items', scope: 'read', input: {
     job_id: uuid('Job id').optional(), stage: stageId.optional().describe('Current stage 1-4'), disposition: z.string().optional(),
-    location_id: uuid('At this location').optional(), search: z.string().optional().describe('Serial or model contains'),
+    location_id: uuid('At this location').optional(), container_id: uuid('Directly inside this container item').optional(), search: z.string().optional().describe('Serial or model contains'),
     created_after: z.string().datetime().optional(), created_before: z.string().datetime().optional(), updated_after: z.string().datetime().optional(),
     ...paging,
-  }, query: ['job_id', 'stage', 'disposition', 'location_id', 'search', 'created_after', 'created_before', 'updated_after', 'limit', 'offset'], readOnly: true }),
+  }, query: ['job_id', 'stage', 'disposition', 'location_id', 'container_id', 'search', 'created_after', 'created_before', 'updated_after', 'limit', 'offset'], readOnly: true }),
   t({ name: 'get_item', title: 'Item detail', description: 'One item with stage, job, location path, assignment, disposition and photo counts.', method: 'GET', path: '/items/{id}', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'create_item', title: 'Create an item', description: 'Create an item in a job. Omit serial_number to take the next number from the job\'s serial settings.', method: 'POST', path: '/items', scope: 'write', input: {
     job_id: uuid('Job id'), serial_number: z.string().optional(), model_number: z.string().optional(), location_id: uuid('Starting location').optional(),
@@ -216,10 +216,18 @@ export const TOOLS: ToolDef[] = [
     notes: z.string().optional(), photo_id: uuid('Existing photo of this item').optional(),
     destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
   } }),
-  t({ name: 'move_items', title: 'Move many items at once', description: 'Move several items to one location in one transaction (a dolly or a truck load). Items already there, in another job or blocked by a required question come back in `skipped` with a reason; the rest move. Give item_ids, or serials with job_id.', method: 'POST', path: '/items/move', scope: 'write', input: {
+  t({ name: 'move_items', title: 'Move many items at once', description: 'Move several items to one location in one transaction (a dolly or a truck load). Items already there, in another job or blocked by a required question come back in `skipped` with a reason; the rest move. A container moves with everything inside it (contents scanned alongside it are skipped as with_container). Give item_ids, or serials with job_id.', method: 'POST', path: '/items/move', scope: 'write', input: {
     item_ids: z.array(z.string().uuid()).min(1).max(500).optional(), serials: z.array(z.string().min(1)).min(1).max(500).optional(), job_id: uuid('Job (required with serials)').optional(),
     location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
     notes: z.string().optional(), destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
+  } }),
+  t({ name: 'get_item_contents', title: 'What is inside a container', description: 'Items directly inside this item. Any item can be a container (a box, a pallet, a truck); each row has its own child_count for nesting. Moving a container moves its contents.', method: 'GET', path: '/items/{id}/contents', scope: 'read', input: { id: uuid('Container item id') }, readOnly: true }),
+  t({ name: 'set_item_container', title: 'Put in / take out of a container', description: 'Put an item into a container (another item of the same job, by id or by the serial on its label) or take it out with container_id = null. Going in moves the item to wherever the container is and logs the move. Same job only, no cycles.', method: 'PUT', path: '/items/{id}/container', scope: 'write', input: {
+    id: uuid('Item id'), container_id: z.string().uuid().nullable().optional().describe('Container item id; null takes the item out'), container_serial: z.string().optional().describe('Serial on the container label'),
+    notes: z.string().optional().describe('On the move history row; default "Packed into <serial>"'),
+  }, idempotent: true }),
+  t({ name: 'pack_items', title: 'Pack many items into a container', description: 'Pack several items into one container in one transaction. Each one moves to where the container is. Items in another job, already inside, or that would nest a container inside its own contents come back in `skipped` with a reason.', method: 'POST', path: '/items/{id}/contents', scope: 'write', input: {
+    id: uuid('Container item id'), item_ids: z.array(z.string().uuid()).min(1).max(500).optional(), serials: z.array(z.string().min(1)).min(1).max(500).optional(), notes: z.string().optional(),
   } }),
   t({ name: 'set_item_disposition', title: 'Set disposition', description: 'Record or change an item\'s disposition (must be an active disposition value; null clears it).', method: 'POST', path: '/items/{id}/disposition', scope: 'write', input: { id: uuid('Item id'), disposition: z.string().nullable() }, idempotent: true }),
   t({ name: 'get_item_history', title: 'Item history', description: 'Stage transitions and location moves for an item, oldest first, with who and when.', method: 'GET', path: '/items/{id}/history', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
