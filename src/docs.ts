@@ -182,7 +182,7 @@ ${table(
   row('PATCH', '/jobs/{id}', 'write', 'Name, description, loss type, active flag, serial settings') +
   row('DELETE', '/jobs/{id}', 'write', 'Delete (refused while it has items)') +
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
-  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers') +
+  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several') +
   row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
   row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
