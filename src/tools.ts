@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (65 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (67 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -72,6 +72,8 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'update_settings', title: 'Change workflow settings', description: 'Change workflow settings. Workspace owner only.', method: 'PATCH', path: '/settings', scope: 'admin', input: {
     stage_questions_enabled: z.boolean().optional().describe('Ask questions per stage and show the stage picker'),
     require_disposition: z.boolean().optional().describe('Require a disposition before an item can finish'),
+    moves_require_scan: z.boolean().optional().describe('Techs move items by scanning the item and location labels only; owners/admins keep a manual move'),
+    delivery_destinations: z.array(z.string().min(1).max(120)).max(50).optional().describe('"Delivered to" choices offered when an item arrives at a location that asks for a destination'),
   }, idempotent: true }),
   t({ name: 'list_stages', title: 'Stages', description: 'The four workflow stages with this workspace\'s names, descriptions, colours and minimum photo counts.', method: 'GET', path: '/stages', scope: 'read', input: {}, readOnly: true }),
   t({ name: 'set_stage', title: 'Rename or configure a stage', description: 'Rename a stage (1-4), set its description, colour or the minimum number of photos required before an item can leave it.', method: 'PUT', path: '/stages/{order}', scope: 'admin', input: {
@@ -120,10 +122,13 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'create_location', title: 'Add a location', description: 'Add a location to a job. Set parent_id to nest it inside an area (one level only).', method: 'POST', path: '/jobs/{id}/locations', scope: 'write', input: {
     id: uuid('Job id'), name: z.string().min(1), location_type: z.string().optional().describe('general, area, rack, shelf, trailer… (default general)'),
     description: z.string().optional(), parent_id: uuid('Area to nest inside').optional(),
+    asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
   } }),
-  t({ name: 'get_location', title: 'Location detail', description: 'One location with its parent area.', method: 'GET', path: '/locations/{id}', scope: 'read', input: { id: uuid('Location id') }, readOnly: true }),
+  t({ name: 'get_location', title: 'Location detail', description: 'One location with its parent area, its label code and the barcode payload (ISL-<code>) printed on its label.', method: 'GET', path: '/locations/{id}', scope: 'read', input: { id: uuid('Location id') }, readOnly: true }),
+  t({ name: 'resolve_scan', title: 'Resolve a scanned barcode', description: 'Turn a scanned payload into an item (by serial) or a location (by its ISL- label code) within a job. Returns kind: item | location | unknown | unknown_location | location_other_job | ambiguous_item.', method: 'GET', path: '/jobs/{id}/scan', scope: 'read', input: { id: uuid('Job id'), payload: z.string().min(1).max(200).describe('The scanned text') }, query: ['payload'], readOnly: true }),
   t({ name: 'update_location', title: 'Edit a location', description: 'Rename a location, change its type or description, or move it under another area (parent_id null = top level).', method: 'PATCH', path: '/locations/{id}', scope: 'write', input: {
     id: uuid('Location id'), name: z.string().optional(), location_type: z.string().optional(), description: z.string().optional(), parent_id: z.string().uuid().nullable().optional(),
+    asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
   }, idempotent: true }),
   t({ name: 'delete_location', title: 'Delete a location', description: 'Delete a location. Refused while items are at it or positions are nested in it.', method: 'DELETE', path: '/locations/{id}', scope: 'write', input: { id: uuid('Location id') }, destructive: true }),
 
@@ -201,8 +206,15 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_item', title: 'Delete an item', description: 'Delete an item and its photos. Owner or admin only. Cannot be undone.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id') }, destructive: true }),
   t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),
-  t({ name: 'move_item', title: 'Move to a location', description: 'Move an item to another location in the same job, logging who, when, notes and an optional photo. Refused while a required location-bound question is unanswered.', method: 'POST', path: '/items/{id}/move', scope: 'write', input: {
-    id: uuid('Item id'), location_id: uuid('Destination location'), notes: z.string().optional(), photo_id: uuid('Existing photo of this item').optional(),
+  t({ name: 'move_item', title: 'Move to a location', description: 'Move an item to another location in the same job, logging who, when, notes and an optional photo. Name the location by id or by the code on its label. Refused while a required location-bound question is unanswered.', method: 'POST', path: '/items/{id}/move', scope: 'write', input: {
+    id: uuid('Item id'), location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
+    notes: z.string().optional(), photo_id: uuid('Existing photo of this item').optional(),
+    destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
+  } }),
+  t({ name: 'move_items', title: 'Move many items at once', description: 'Move several items to one location in one transaction (a dolly or a truck load). Items already there, in another job or blocked by a required question come back in `skipped` with a reason; the rest move. Give item_ids, or serials with job_id.', method: 'POST', path: '/items/move', scope: 'write', input: {
+    item_ids: z.array(z.string().uuid()).min(1).max(500).optional(), serials: z.array(z.string().min(1)).min(1).max(500).optional(), job_id: uuid('Job (required with serials)').optional(),
+    location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
+    notes: z.string().optional(), destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
   } }),
   t({ name: 'set_item_disposition', title: 'Set disposition', description: 'Record or change an item\'s disposition (must be an active disposition value; null clears it).', method: 'POST', path: '/items/{id}/disposition', scope: 'write', input: { id: uuid('Item id'), disposition: z.string().nullable() }, idempotent: true }),
   t({ name: 'get_item_history', title: 'Item history', description: 'Stage transitions and location moves for an item, oldest first, with who and when.', method: 'GET', path: '/items/{id}/history', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),

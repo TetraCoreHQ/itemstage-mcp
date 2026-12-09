@@ -160,7 +160,7 @@ curl -s -H "$H" $API/jobs/$JOB/export -o smith.csv</code></pre>
 ${table(
   row('GET', '/me', 'read', 'Workspace, acting user, role, key scopes and workflow flags') +
   row('GET', '/settings', 'read', 'Workflow settings') +
-  row('PATCH', '/settings', 'admin', '<code>stage_questions_enabled</code>, <code>require_disposition</code> (owner only)') +
+  row('PATCH', '/settings', 'admin', '<code>stage_questions_enabled</code>, <code>require_disposition</code>, <code>moves_require_scan</code>, <code>delivery_destinations</code> (owner only)') +
   row('GET', '/stages', 'read', 'The four stages with this workspace\'s names, colours and photo minimums') +
   row('PUT', '/stages/{order}', 'admin', 'Rename a stage, set description, colour, minimum photos') +
   row('DELETE', '/stages/{order}', 'admin', 'Back to the default name') +
@@ -184,9 +184,10 @@ ${table(
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
   row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
-  row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area') +
-  row('GET', '/locations/{id}', 'read', 'Location detail') +
-  row('PATCH', '/locations/{id}', 'write', 'Edit, or move under another area') +
+  row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
+  row('GET', '/jobs/{id}/scan', 'read', '<code>?payload=</code> a scanned serial or location label; returns the item or the location') +
+  row('GET', '/locations/{id}', 'read', 'Location detail with its label <code>code</code> and <code>scan_payload</code>') +
+  row('PATCH', '/locations/{id}', 'write', 'Edit, move under another area, toggle <code>asks_destination</code>') +
   row('DELETE', '/locations/{id}', 'write', 'Delete (refused while in use)') +
   row('GET', '/jobs/{id}/team', 'read', 'Team records') +
   row('POST', '/jobs/{id}/team', 'write', 'Add a team member') +
@@ -226,7 +227,8 @@ ${table(
   row('PATCH', '/items/{id}', 'write', 'Edit fields (stage and location change through the two endpoints below)') +
   row('DELETE', '/items/{id}', 'write', 'Delete an item and its photos (owner or admin)') +
   row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules') +
-  row('POST', '/items/{id}/move', 'write', '<code>{ location_id, notes?, photo_id? }</code>, logged in history') +
+  row('POST', '/items/{id}/move', 'write', '<code>{ location_id | location_code, notes?, photo_id?, destination? }</code>, logged in history') +
+  row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
   row('POST', '/items/{id}/disposition', 'write', '<code>{ disposition }</code>; must be an active disposition; <code>null</code> clears') +
   row('GET', '/items/{id}/history', 'read', 'Stage transitions and location moves') +
   row('GET', '/items/{id}/questions', 'read', 'Questions that apply right now with current answers; <code>?all=true</code> for every question') +
@@ -238,7 +240,7 @@ ${table(
 )}
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 65 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 67 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
@@ -260,6 +262,7 @@ ${table(
 <li><strong>Location-bound questions.</strong> A question with <code>location_id</code> applies while the item is at that position or anywhere inside that area. The move endpoint refuses to leave while such a required question is open, and names it.</li>
 <li><strong>Number questions.</strong> <code>question_type: "number"</code> stores a JSON number. Optional <code>validation</code> <code>{ kind: "integer" | "decimal", min, max, unit }</code> is enforced on every answer, so totals in the CSV add up.</li>
 <li><strong>Conditional requirements.</strong> <code>required_when</code> <code>{ question_id, op: "answered" | "equals" | "in", value?, values? }</code> makes a question required only while another question's current answer matches, for example dimensions when the item type is art or rugs. <code>is_required: true</code> always wins. <code>GET /items/{id}/questions</code> reports <code>required_now</code> per question, and both move endpoints apply the same rule. On a template the parent is a template question; applying the template points the rule at the job copy.</li>
+<li><strong>Scan to move.</strong> Every location has a short code printed on its label as <code>ISL-&lt;code&gt;</code>. <code>GET /jobs/{id}/scan?payload=</code> tells an item serial from a location label, <code>POST /items/move</code> moves a whole dolly in one transaction and reports anything it had to skip, and both move endpoints accept <code>location_code</code> instead of an id. Locations flagged <code>asks_destination</code> take a <code>destination</code> ("Delivered to") that shows in history and the CSV. Workspaces with <code>moves_require_scan</code> hide the location picker from techs in the apps; the API is unaffected.</li>
 <li><strong>Photos.</strong> Uploads land in private storage and get the same record the app writes. URLs are signed for one hour; fetch again when they expire.</li>
 <li><strong>Serial numbers.</strong> Omit <code>serial_number</code> on create to take the next number from the job's prefix and padding, the way the app does.</li>
 <li><strong>Rate limits.</strong> None enforced yet beyond the platform defaults. Batch where the API allows it: <code>/answers</code> takes many at once.</li>
