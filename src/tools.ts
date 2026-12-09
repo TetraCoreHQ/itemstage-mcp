@@ -34,15 +34,22 @@ const paging = {
   limit: z.number().int().min(1).max(200).optional().describe('Page size, max 200 (default 50)'),
   offset: z.number().int().min(0).optional().describe('Rows to skip'),
 };
-const questionType = z.enum(['yes_no', 'single_choice', 'multi_choice', 'text', 'photo', 'file']);
+const questionType = z.enum(['yes_no', 'single_choice', 'multi_choice', 'text', 'photo', 'file', 'number']);
 const stageId = z.number().int().min(1).max(4);
-const answerValue = z.union([z.boolean(), z.string(), z.array(z.string())])
-  .describe('true/false for yes_no, text for text/single_choice, string[] for multi_choice, or "N/A" where the question allows it');
+const answerValue = z.union([z.boolean(), z.string(), z.number(), z.array(z.string())])
+  .describe('true/false for yes_no, text for text/single_choice, a number for number questions, string[] for multi_choice, or "N/A" where the question allows it');
+const numberRules = z.object({
+  kind: z.enum(['integer', 'decimal']).nullable().optional().describe('Whole numbers only when integer (default decimal)'),
+  min: z.number().nullable().optional(),
+  max: z.number().nullable().optional(),
+  unit: z.string().max(12).nullable().optional().describe('Short unit label shown after the value, e.g. in, lb, pcs'),
+}).nullable().describe('Rules for a number question; null = any number');
 
 const questionFields = {
   question_text: z.string().min(1),
   question_type: questionType,
   options: z.array(z.string()).optional().describe('Choices for single_choice / multi_choice'),
+  validation: numberRules.optional(),
   is_required: z.boolean().optional().describe('Required answers block leaving the stage (or the location, for location-bound questions)'),
   allow_na: z.boolean().optional().describe('Let techs answer "N/A"'),
   display_order: z.number().int().optional(),
@@ -130,7 +137,7 @@ export const TOOLS: ToolDef[] = [
   } }),
   t({ name: 'get_question', title: 'Question detail', description: 'One process question.', method: 'GET', path: '/questions/{id}', scope: 'read', input: { id: uuid('Question id') }, readOnly: true }),
   t({ name: 'update_question', title: 'Edit a question', description: 'Edit a process question.', method: 'PATCH', path: '/questions/{id}', scope: 'write', input: {
-    id: uuid('Question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(),
+    id: uuid('Question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(),
     is_required: z.boolean().optional(), allow_na: z.boolean().optional(), display_order: z.number().int().optional(),
     stage_id: stageId.nullable().optional(), location_id: z.string().uuid().nullable().optional(),
   }, idempotent: true }),
@@ -161,7 +168,7 @@ export const TOOLS: ToolDef[] = [
     id: uuid('Template id'), ...questionFields, template_location_id: z.string().uuid().nullable().optional(),
   } }),
   t({ name: 'update_template_question', title: 'Edit a template question', description: 'Edit a template question.', method: 'PATCH', path: '/template-questions/{id}', scope: 'write', input: {
-    id: uuid('Template question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(),
+    id: uuid('Template question id'), question_text: z.string().optional(), question_type: questionType.optional(), options: z.array(z.string()).optional(), validation: numberRules.optional(),
     is_required: z.boolean().optional(), allow_na: z.boolean().optional(), display_order: z.number().int().optional(),
     stage_id: stageId.nullable().optional(), template_location_id: z.string().uuid().nullable().optional(),
   }, idempotent: true }),
