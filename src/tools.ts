@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (67 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (69 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -116,6 +116,10 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'delete_job', title: 'Delete a job', description: 'Delete a job. Refused while it still has items; deactivate with update_job instead to hide it.', method: 'DELETE', path: '/jobs/{id}', scope: 'write', input: { id: uuid('Job id') }, destructive: true }),
   t({ name: 'apply_job_template', title: 'Apply a template to a job', description: 'Copy a template\'s areas, positions, team and questions into an existing job.', method: 'POST', path: '/jobs/{id}/apply-template', scope: 'write', input: { id: uuid('Job id'), template_id: uuid('Template id') } }),
   t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. Returns the CSV text.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
+  t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded up, at least 1 per stay); plus job totals. Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
+    id: uuid('Job id'), location_ids: z.string().optional().describe('Comma-separated location ids; omit for all'),
+    from: z.string().optional().describe('ISO start of the billing window, inclusive'), to: z.string().optional().describe('ISO end of the window, exclusive'),
+  }, query: ['location_ids', 'from', 'to'], readOnly: true }),
 
   // ── Locations ────────────────────────────────────────────────────────────
   t({ name: 'list_job_locations', title: 'Locations in a job', description: 'Areas and positions in a job, with a readable path (e.g. "Warehouse B / Rack 3").', method: 'GET', path: '/jobs/{id}/locations', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
@@ -218,6 +222,7 @@ export const TOOLS: ToolDef[] = [
   } }),
   t({ name: 'set_item_disposition', title: 'Set disposition', description: 'Record or change an item\'s disposition (must be an active disposition value; null clears it).', method: 'POST', path: '/items/{id}/disposition', scope: 'write', input: { id: uuid('Item id'), disposition: z.string().nullable() }, idempotent: true }),
   t({ name: 'get_item_history', title: 'Item history', description: 'Stage transitions and location moves for an item, oldest first, with who and when.', method: 'GET', path: '/items/{id}/history', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
+  t({ name: 'get_item_location_time', title: 'Time in location', description: 'How long the item has been where it is now, and total days at every location it has ever been (from the move history), with each stay listed.', method: 'GET', path: '/items/{id}/location-time', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'get_item_questions', title: 'Open questions for an item', description: 'Questions that apply to the item right now (its stage and location) with current answers and a pending flag. all=true lists every question in the job.', method: 'GET', path: '/items/{id}/questions', scope: 'read', input: { id: uuid('Item id'), all: z.boolean().optional() }, query: ['all'], readOnly: true }),
   t({ name: 'answer_item_questions', title: 'Answer questions', description: 'Answer one or more questions for an item. A changed answer supersedes the previous one (history is kept). Use "N/A" where the question allows it.', method: 'PUT', path: '/items/{id}/answers', scope: 'write', input: {
     id: uuid('Item id'), answers: z.array(z.object({ question_id: z.string().uuid(), value: answerValue })).min(1),

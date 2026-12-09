@@ -183,6 +183,7 @@ ${table(
   row('DELETE', '/jobs/{id}', 'write', 'Delete (refused while it has items)') +
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
   row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers') +
+  row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
   row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
   row('GET', '/jobs/{id}/scan', 'read', '<code>?payload=</code> a scanned serial or location label; returns the item or the location') +
@@ -231,6 +232,7 @@ ${table(
   row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
   row('POST', '/items/{id}/disposition', 'write', '<code>{ disposition }</code>; must be an active disposition; <code>null</code> clears') +
   row('GET', '/items/{id}/history', 'read', 'Stage transitions and location moves') +
+  row('GET', '/items/{id}/location-time', 'read', 'Current stay and total days at every location') +
   row('GET', '/items/{id}/questions', 'read', 'Questions that apply right now with current answers; <code>?all=true</code> for every question') +
   row('PUT', '/items/{id}/answers', 'write', '<code>{ answers: [{ question_id, value }] }</code>; <code>"N/A"</code> where allowed; changes supersede') +
   row('GET', '/items/{id}/photos', 'read', 'Signed URLs valid one hour (<code>?stage</code>, <code>?question_id</code>)') +
@@ -240,7 +242,7 @@ ${table(
 )}
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 67 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 69 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
@@ -263,6 +265,7 @@ ${table(
 <li><strong>Number questions.</strong> <code>question_type: "number"</code> stores a JSON number. Optional <code>validation</code> <code>{ kind: "integer" | "decimal", min, max, unit }</code> is enforced on every answer, so totals in the CSV add up.</li>
 <li><strong>Conditional requirements.</strong> <code>required_when</code> <code>{ question_id, op: "answered" | "equals" | "in", value?, values? }</code> makes a question required only while another question's current answer matches, for example dimensions when the item type is art or rugs. <code>is_required: true</code> always wins. <code>GET /items/{id}/questions</code> reports <code>required_now</code> per question, and both move endpoints apply the same rule. On a template the parent is a template question; applying the template points the rule at the job copy.</li>
 <li><strong>Scan to move.</strong> Every location has a short code printed on its label as <code>ISL-&lt;code&gt;</code>. <code>GET /jobs/{id}/scan?payload=</code> tells an item serial from a location label, <code>POST /items/move</code> moves a whole dolly in one transaction and reports anything it had to skip, and both move endpoints accept <code>location_code</code> instead of an id. Locations flagged <code>asks_destination</code> take a <code>destination</code> ("Delivered to") that shows in history and the CSV. Workspaces with <code>moves_require_scan</code> hide the location picker from techs in the apps; the API is unaffected.</li>
+<li><strong>Time in location.</strong> Every item carries <code>location_since</code> (when it arrived where it is) and lists add <code>days_in_location</code>; the CSV has <code>Location Since</code> and <code>Days In Location</code> columns. <code>GET /jobs/{id}/storage-days</code> totals the days each item spent at chosen locations inside a billing window, with <code>billable_days</code> as whole days rounded up (at least one per stay) and <code>days</code> exact. Stays are derived from the move history; an open stay counts to now.</li>
 <li><strong>Photos.</strong> Uploads land in private storage and get the same record the app writes. URLs are signed for one hour; fetch again when they expire.</li>
 <li><strong>Serial numbers.</strong> Omit <code>serial_number</code> on create to take the next number from the job's prefix and padding, the way the app does.</li>
 <li><strong>Rate limits.</strong> None enforced yet beyond the platform defaults. Batch where the API allows it: <code>/answers</code> takes many at once.</li>
