@@ -34,7 +34,7 @@ const paging = {
   limit: z.number().int().min(1).max(200).optional().describe('Page size, max 200 (default 50)'),
   offset: z.number().int().min(0).optional().describe('Rows to skip'),
 };
-const questionType = z.enum(['yes_no', 'single_choice', 'multi_choice', 'text', 'photo', 'file', 'number']);
+const questionType = z.enum(['yes_no', 'single_choice', 'multi_choice', 'text', 'photo', 'file', 'number', 'signature']);
 const stageId = z.number().int().min(1).max(8);
 const answerValue = z.union([z.boolean(), z.string(), z.number(), z.array(z.string())])
   .describe('true/false for yes_no, text for text/single_choice, a number for number questions, string[] for multi_choice, or "N/A" where the question allows it');
@@ -225,12 +225,13 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'get_item_history', title: 'Item history', description: 'Stage transitions and location moves for an item, oldest first, with who and when.', method: 'GET', path: '/items/{id}/history', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'get_item_location_time', title: 'Time in location', description: 'How long the item has been where it is now, and total days at every location it has ever been (from the move history), with each stay listed.', method: 'GET', path: '/items/{id}/location-time', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'get_item_questions', title: 'Open questions for an item', description: 'Questions that apply to the item right now (its stage and location) with current answers and a pending flag. all=true lists every question in the job.', method: 'GET', path: '/items/{id}/questions', scope: 'read', input: { id: uuid('Item id'), all: z.boolean().optional() }, query: ['all'], readOnly: true }),
-  t({ name: 'answer_item_questions', title: 'Answer questions', description: 'Answer one or more questions for an item. A changed answer supersedes the previous one (history is kept). Use "N/A" where the question allows it.', method: 'PUT', path: '/items/{id}/answers', scope: 'write', input: {
+  t({ name: 'answer_item_questions', title: 'Answer questions', description: 'Answer one or more questions for an item. A changed answer supersedes the previous one (history is kept). Use "N/A" where the question allows it. A signature question takes { image_id, signer, signed_at } where image_id is an image uploaded with kind = signature.', method: 'PUT', path: '/items/{id}/answers', scope: 'write', input: {
     id: uuid('Item id'), answers: z.array(z.object({ question_id: z.string().uuid(), value: answerValue })).min(1),
   }, idempotent: true }),
-  t({ name: 'list_item_photos', title: 'Item photos', description: 'Photos of an item with signed URLs valid for one hour. Filter by stage or question_id.', method: 'GET', path: '/items/{id}/photos', scope: 'read', input: { id: uuid('Item id'), stage: stageId.optional(), question_id: uuid('Photo-type question').optional() }, query: ['stage', 'question_id'], readOnly: true }),
+  t({ name: 'list_item_photos', title: 'Item photos', description: 'Photos of an item with signed URLs valid for one hour. Filter by stage or question_id.', method: 'GET', path: '/items/{id}/photos', scope: 'read', input: { id: uuid('Item id'), stage: stageId.optional(), question_id: uuid('Photo-type question').optional(), kind: z.enum(['photo', 'signature']).optional() }, query: ['stage', 'question_id', 'kind'], readOnly: true }),
   t({ name: 'upload_item_photo', title: 'Upload a photo', description: 'Upload a JPEG, PNG or WebP (≤10 MB) for an item as a data URI or raw base64. Defaults to the item\'s current stage.', method: 'POST', path: '/items/{id}/photos', scope: 'write', input: {
-    id: uuid('Item id'), image_base64: z.string().min(1), stage_id: stageId.optional(), question_id: uuid('Photo-type question').optional(), captured_at: z.string().datetime().optional(),
+    id: uuid('Item id'), image_base64: z.string().min(1), stage_id: stageId.optional(), question_id: uuid('Photo- or signature-type question').optional(), captured_at: z.string().datetime().optional(),
+    kind: z.enum(['photo', 'signature']).optional().describe('signature: the drawn signature (PNG) for a signature-type question; answer it afterwards with { image_id, signer, signed_at }'),
   } }),
   t({ name: 'get_photo', title: 'Photo detail', description: 'One photo with a fresh signed URL.', method: 'GET', path: '/photos/{id}', scope: 'read', input: { id: uuid('Photo id') }, readOnly: true }),
   t({ name: 'delete_photo', title: 'Delete a photo', description: 'Delete a photo and its file.', method: 'DELETE', path: '/photos/{id}', scope: 'write', input: { id: uuid('Photo id') }, destructive: true }),
