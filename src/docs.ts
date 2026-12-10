@@ -231,7 +231,7 @@ ${table(
   row('POST', '/items/{id}/move', 'write', '<code>{ location_id | location_code, notes?, photo_id?, destination? }</code>, logged in history') +
   row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
   row('POST', '/items/{id}/disposition', 'write', '<code>{ disposition }</code>; must be an active disposition; <code>null</code> clears') +
-  row('GET', '/items/{id}/history', 'read', 'Stage transitions and location moves') +
+  row('GET', '/items/{id}/history', 'read', 'Stage transitions and location moves; <code>recorded_at</code> is when it happened on the device, <code>received_at</code> when the server got it (later after offline work)') +
   row('GET', '/items/{id}/location-time', 'read', 'Current stay and total days at every location') +
   row('GET', '/items/{id}/questions', 'read', 'Questions that apply right now with current answers; <code>?all=true</code> for every question') +
   row('PUT', '/items/{id}/answers', 'write', '<code>{ answers: [{ question_id, value }] }</code>; <code>"N/A"</code> where allowed; changes supersede') +
