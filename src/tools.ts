@@ -131,7 +131,7 @@ export const TOOLS: ToolDef[] = [
     asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
   } }),
   t({ name: 'get_location', title: 'Location detail', description: 'One location with its parent area, its label code and the barcode payload (ISL-<code>) printed on its label.', method: 'GET', path: '/locations/{id}', scope: 'read', input: { id: uuid('Location id') }, readOnly: true }),
-  t({ name: 'resolve_scan', title: 'Resolve a scanned barcode', description: 'Turn a scanned payload into an item (by serial) or a location (by its ISL- label code) within a job. Returns kind: item | location | unknown | unknown_location | location_other_job | ambiguous_item.', method: 'GET', path: '/jobs/{id}/scan', scope: 'read', input: { id: uuid('Job id'), payload: z.string().min(1).max(200).describe('The scanned text') }, query: ['payload'], readOnly: true }),
+  t({ name: 'resolve_scan', title: 'Resolve a scanned barcode', description: 'Turn a scanned payload into an item (by serial) or a location (by its ISL- label code) within a job. A shared template label the job does not have yet is added to the job (added: true). Returns kind: item | location | unknown | unknown_location | location_other_job | ambiguous_item.', method: 'GET', path: '/jobs/{id}/scan', scope: 'read', input: { id: uuid('Job id'), payload: z.string().min(1).max(200).describe('The scanned text') }, query: ['payload'], readOnly: true }),
   t({ name: 'update_location', title: 'Edit a location', description: 'Rename a location, change its type or description, or move it under another area (parent_id null = top level).', method: 'PATCH', path: '/locations/{id}', scope: 'write', input: {
     id: uuid('Location id'), name: z.string().optional(), location_type: z.string().optional(), description: z.string().optional(), parent_id: z.string().uuid().nullable().optional(),
     asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
@@ -168,11 +168,15 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'create_template', title: 'Create a template', description: 'Create an empty job template; then add locations, team and questions to it.', method: 'POST', path: '/templates', scope: 'write', input: { name: z.string().min(1), description: z.string().optional() } }),
   t({ name: 'update_template', title: 'Edit a template', description: 'Rename, describe or deactivate a template.', method: 'PATCH', path: '/templates/{id}', scope: 'write', input: { id: uuid('Template id'), name: z.string().optional(), description: z.string().optional(), is_active: z.boolean().optional() }, idempotent: true }),
   t({ name: 'delete_template', title: 'Delete a template', description: 'Delete a template and its rows. Jobs already created from it are unaffected.', method: 'DELETE', path: '/templates/{id}', scope: 'write', input: { id: uuid('Template id') }, destructive: true }),
-  t({ name: 'add_template_location', title: 'Add a template location', description: 'Add a location to a template; parent_id nests it in a template area.', method: 'POST', path: '/templates/{id}/locations', scope: 'write', input: {
+  t({ name: 'add_template_location', title: 'Add a template location', description: 'Add a location to a template; parent_id nests it in a template area. Its code is shared: every job location made from it carries the same label code, so one printed label resolves in any job.', method: 'POST', path: '/templates/{id}/locations', scope: 'write', input: {
     id: uuid('Template id'), name: z.string().min(1), location_type: z.string().optional(), description: z.string().optional(), parent_id: uuid('Template area').optional(),
+    asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here (copied to every job)'),
+    code: z.string().regex(/^[A-Za-z0-9-]{3,12}$/).optional().describe('Label code, 3-12 letters/digits; generated when omitted'),
   } }),
-  t({ name: 'update_template_location', title: 'Edit a template location', description: 'Edit a template location.', method: 'PATCH', path: '/template-locations/{id}', scope: 'write', input: {
+  t({ name: 'update_template_location', title: 'Edit a template location', description: 'Edit a template location. A new code applies to jobs created or synced from now on.', method: 'PATCH', path: '/template-locations/{id}', scope: 'write', input: {
     id: uuid('Template location id'), name: z.string().optional(), location_type: z.string().optional(), description: z.string().optional(), parent_id: z.string().uuid().nullable().optional(),
+    asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
+    code: z.string().regex(/^[A-Za-z0-9-]{3,12}$/).optional().describe('Label code, 3-12 letters/digits'),
   }, idempotent: true }),
   t({ name: 'delete_template_location', title: 'Delete a template location', description: 'Delete a template location.', method: 'DELETE', path: '/template-locations/{id}', scope: 'write', input: { id: uuid('Template location id') }, destructive: true }),
   t({ name: 'add_template_team_member', title: 'Add a template team member', description: 'Add a team member to a template.', method: 'POST', path: '/templates/{id}/team', scope: 'write', input: {
