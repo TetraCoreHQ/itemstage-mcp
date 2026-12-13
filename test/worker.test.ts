@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import worker, { type Env } from '../src/worker.js';
+import worker, { MAX_BODY_BYTES, type Env } from '../src/worker.js';
 
 const env: Env = { API_BASE: 'https://upstream.test/functions/v1/api/v1', PUBLIC_URL: 'https://mcp.itemstage.com/mcp' };
 const KEY = 'isk_live_' + 'a'.repeat(48);
@@ -34,5 +34,43 @@ describe('api.itemstage.com proxy', () => {
     const body = await res.json() as { error: { code: string; message: string } };
     expect(body.error.code).toBe('upstream_timeout');
     expect(body.error.message).toBe('ItemStage API did not respond within 30 seconds. List before you retry a create.');
+  });
+});
+
+describe('proxy body cap', () => {
+  const post = (body: BodyInit, headers: Record<string, string> = {}) =>
+    new Request('https://api.itemstage.com/v1/items', { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers }, ...({ duplex: 'half' } as object) });
+
+  it('refuses a declared length over 10 MB without calling upstream', async () => {
+    const spy = stubUpstream(() => new Response('{}'));
+    const res = await worker.fetch(post('{}', { 'content-length': String(MAX_BODY_BYTES + 1) }), env);
+    expect(res.status).toBe(413);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('payload_too_large');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('counts an undeclared body and stops at 10 MB', async () => {
+    const spy = stubUpstream(() => new Response('{}'));
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(chunk); sent += chunk.byteLength; },
+    });
+    const res = await worker.fetch(post(stream), env);
+    expect(res.status).toBe(413);
+    expect(spy).not.toHaveBeenCalled();
+    expect(sent).toBeLessThan(MAX_BODY_BYTES + 3 * chunk.byteLength); // cancelled soon after the cap, not drained
+  });
+
+  it('forwards an undeclared body under the cap intact', async () => {
+    let upstreamBody = '';
+    const spy = stubUpstream(async (_url, init) => { upstreamBody = await new Response(init.body as BodyInit).text(); return new Response('{"id":"x"}', { status: 201 }); });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"name":')); controller.enqueue(new TextEncoder().encode('"n"}')); controller.close(); },
+    });
+    const res = await worker.fetch(post(stream), env);
+    expect(res.status).toBe(201);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(upstreamBody).toBe('{"name":"n"}');
   });
 });

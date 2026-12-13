@@ -63,6 +63,34 @@ async function handleMcp(req: Request, env: Env, url: URL): Promise<Response> {
   }
 }
 
+/** Largest request body the proxy forwards. Photo uploads are base64 JSON and sit well under this. */
+export const MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+function payloadTooLarge(): Response {
+  return json(413, { error: { code: 'payload_too_large', message: `Request body is over the ${MAX_BODY_BYTES / 1024 / 1024} MB limit.` } });
+}
+
+/** Read a body of unknown length, giving up (and cancelling the stream) as soon as it passes `limit`. */
+async function readCapped(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(new ArrayBuffer(total));
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.byteLength; }
+  return out;
+}
+
 async function proxyApi(req: Request, env: Env, url: URL): Promise<Response> {
   // https://api.itemstage.com/v1/jobs → {API_BASE minus /v1}/v1/jobs
   const upstreamRoot = env.API_BASE.replace(/\/v1\/?$/, '');
@@ -70,12 +98,30 @@ async function proxyApi(req: Request, env: Env, url: URL): Promise<Response> {
   const headers = new Headers(req.headers);
   headers.delete('host');
   headers.set('x-forwarded-host', url.host);
+
+  // Body cap. A declared length over the cap is refused outright; an undeclared
+  // (chunked) body is read with a running count and refused once it passes the cap.
+  let body: BodyInit | undefined;
+  if (!['GET', 'HEAD'].includes(req.method) && req.body) {
+    const declared = req.headers.get('content-length');
+    if (declared !== null && /^\d+$/.test(declared)) {
+      if (Number(declared) > MAX_BODY_BYTES) return payloadTooLarge();
+      body = req.body;
+    } else {
+      const buffered = await readCapped(req.body, MAX_BODY_BYTES);
+      if (buffered === null) return payloadTooLarge();
+      body = buffered;
+      headers.delete('content-length');
+      headers.delete('transfer-encoding');
+    }
+  }
+
   let res: Response;
   try {
     res = await fetch(target.toString(), {
       method: req.method,
       headers,
-      body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body,
+      body,
       redirect: 'manual',
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
