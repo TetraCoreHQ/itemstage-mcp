@@ -11,6 +11,7 @@
  */
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createServer, bearerFrom, API_KEY_RE, SERVER_NAME, SERVER_VERSION } from './server.js';
+import { UPSTREAM_TIMEOUT_MS, isAbortError, timeoutMessage } from './client.js';
 import { docsHtml, referenceHtml } from './docs.js';
 
 export interface Env {
@@ -69,12 +70,19 @@ async function proxyApi(req: Request, env: Env, url: URL): Promise<Response> {
   const headers = new Headers(req.headers);
   headers.delete('host');
   headers.set('x-forwarded-host', url.host);
-  const res = await fetch(target.toString(), {
-    method: req.method,
-    headers,
-    body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body,
-    redirect: 'manual',
-  });
+  let res: Response;
+  try {
+    res = await fetch(target.toString(), {
+      method: req.method,
+      headers,
+      body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+  } catch (e) {
+    if (isAbortError(e)) return json(504, { error: { code: 'upstream_timeout', message: timeoutMessage() } });
+    throw e;
+  }
   const h = new Headers(res.headers);
   if (!h.has('cache-control')) h.set('cache-control', 'private, no-store, max-age=0');
   return new Response(res.body, { status: res.status, headers: h });
