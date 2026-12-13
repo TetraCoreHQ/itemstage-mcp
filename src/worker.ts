@@ -11,12 +11,21 @@
  */
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createServer, bearerFrom, API_KEY_RE, SERVER_NAME, SERVER_VERSION } from './server.js';
+import { UPSTREAM_TIMEOUT_MS, isAbortError, timeoutMessage } from './client.js';
 import { docsHtml, referenceHtml } from './docs.js';
 
 export interface Env {
   API_BASE: string;
   PUBLIC_URL: string;
+  /** Workers Rate Limiting binding ([[ratelimits]] in wrangler.toml). Absent in tests and in `wrangler dev` without it: then nothing is limited. */
+  RATE_LIMITER?: RateLimit;
 }
+
+/** Matches `simple.limit` / `simple.period` on the binding in wrangler.toml. */
+export const RATE_LIMIT_PER_MINUTE = 120;
+/** How long one isolate trusts the `mcp_enabled` flag it last read from GET /v1/. */
+export const MCP_FLAG_TTL_MS = 30_000;
+export const MCP_PAUSED_MESSAGE = 'ItemStage MCP is paused for maintenance.';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -35,12 +44,61 @@ function html(body: string): Response {
 }
 
 function unauthorized(url: URL, message: string): Response {
+  // Header values are ByteStrings: keep the JSON message as written, ASCII-fy the header copy.
+  const ascii = message.replace(/"/g, "'").replace(/…/g, '...').replace(/→/g, '->').replace(/[^\x20-\x7e]/g, '');
   return json(401, { error: { code: 'unauthorized', message } }, {
-    'www-authenticate': `Bearer realm="${url.host}", error="invalid_token", error_description="${message.replace(/"/g, "'")}"`,
+    'www-authenticate': `Bearer realm="${url.host}", error="invalid_token", error_description="${ascii}"`,
   });
 }
 
+async function sha256Hex(s: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Rate-limit bucket: a hash of the bearer key (the key itself never leaves the request), else the caller's IP. */
+export async function rateLimitKey(req: Request): Promise<string> {
+  const token = bearerFrom(req.headers.get('authorization'));
+  if (token) return `key:${await sha256Hex(token)}`;
+  return `ip:${req.headers.get('cf-connecting-ip') ?? 'unknown'}`;
+}
+
+/** 429 when the caller is over the limit; null to carry on. Fails open when the binding is missing or errors. */
+async function rateLimited(req: Request, env: Env): Promise<Response | null> {
+  if (!env.RATE_LIMITER) return null;
+  let success = true;
+  try {
+    ({ success } = await env.RATE_LIMITER.limit({ key: await rateLimitKey(req) }));
+  } catch {
+    return null;
+  }
+  if (success) return null;
+  return json(429, {
+    error: { code: 'rate_limited', message: `Too many requests. The limit is ${RATE_LIMIT_PER_MINUTE} per minute per API key. Wait 60 seconds and try again.` },
+  }, { 'retry-after': '60' });
+}
+
+let mcpFlag: { enabled: boolean; expires: number } | undefined;
+
+/** `mcp_enabled` from GET /v1/, cached per isolate for MCP_FLAG_TTL_MS. Fails open: an error or a missing field counts as enabled. */
+async function mcpEnabled(env: Env): Promise<boolean> {
+  const now = Date.now();
+  if (mcpFlag && mcpFlag.expires > now) return mcpFlag.enabled;
+  let enabled = true;
+  try {
+    const res = await fetch(`${env.API_BASE.replace(/\/+$/, '')}/`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5_000) });
+    if (res.ok) {
+      const body = await res.json() as { mcp_enabled?: unknown };
+      if (typeof body.mcp_enabled === 'boolean') enabled = body.mcp_enabled;
+    }
+  } catch { /* fail open */ }
+  mcpFlag = { enabled, expires: now + MCP_FLAG_TTL_MS };
+  return enabled;
+}
+
 async function handleMcp(req: Request, env: Env, url: URL): Promise<Response> {
+  if (!(await mcpEnabled(env))) return json(503, { error: { code: 'mcp_paused', message: MCP_PAUSED_MESSAGE } }, { 'retry-after': '60' });
+
   const token = bearerFrom(req.headers.get('authorization'));
   if (!token) return unauthorized(url, 'Send your ItemStage API key as "Authorization: Bearer isk_live_…" (Settings → API keys in the app)');
   if (!API_KEY_RE.test(token)) return unauthorized(url, 'That does not look like an ItemStage API key');
@@ -62,6 +120,34 @@ async function handleMcp(req: Request, env: Env, url: URL): Promise<Response> {
   }
 }
 
+/** Largest request body the proxy forwards. Photo uploads are base64 JSON and sit well under this. */
+export const MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+function payloadTooLarge(): Response {
+  return json(413, { error: { code: 'payload_too_large', message: `Request body is over the ${MAX_BODY_BYTES / 1024 / 1024} MB limit.` } });
+}
+
+/** Read a body of unknown length, giving up (and cancelling the stream) as soon as it passes `limit`. */
+async function readCapped(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(new ArrayBuffer(total));
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.byteLength; }
+  return out;
+}
+
 async function proxyApi(req: Request, env: Env, url: URL): Promise<Response> {
   // https://api.itemstage.com/v1/jobs → {API_BASE minus /v1}/v1/jobs
   const upstreamRoot = env.API_BASE.replace(/\/v1\/?$/, '');
@@ -69,12 +155,37 @@ async function proxyApi(req: Request, env: Env, url: URL): Promise<Response> {
   const headers = new Headers(req.headers);
   headers.delete('host');
   headers.set('x-forwarded-host', url.host);
-  const res = await fetch(target.toString(), {
-    method: req.method,
-    headers,
-    body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body,
-    redirect: 'manual',
-  });
+
+  // Body cap. A declared length over the cap is refused outright; an undeclared
+  // (chunked) body is read with a running count and refused once it passes the cap.
+  let body: BodyInit | undefined;
+  if (!['GET', 'HEAD'].includes(req.method) && req.body) {
+    const declared = req.headers.get('content-length');
+    if (declared !== null && /^\d+$/.test(declared)) {
+      if (Number(declared) > MAX_BODY_BYTES) return payloadTooLarge();
+      body = req.body;
+    } else {
+      const buffered = await readCapped(req.body, MAX_BODY_BYTES);
+      if (buffered === null) return payloadTooLarge();
+      body = buffered;
+      headers.delete('content-length');
+      headers.delete('transfer-encoding');
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(target.toString(), {
+      method: req.method,
+      headers,
+      body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+  } catch (e) {
+    if (isAbortError(e)) return json(504, { error: { code: 'upstream_timeout', message: timeoutMessage() } });
+    throw e;
+  }
   const h = new Headers(res.headers);
   if (!h.has('cache-control')) h.set('cache-control', 'private, no-store, max-age=0');
   return new Response(res.body, { status: res.status, headers: h });
@@ -91,13 +202,13 @@ export default {
       if (url.pathname === '/' || url.pathname === '') return Response.redirect(`${url.origin}/docs`, 302);
       if (url.pathname === '/docs' || url.pathname === '/docs/') return html(docsHtml(publicApi, env.PUBLIC_URL));
       if (url.pathname === '/docs/reference' || url.pathname === '/docs/reference/') return html(referenceHtml());
-      return proxyApi(req, env, url);
+      return (await rateLimited(req, env)) ?? proxyApi(req, env, url);
     }
     if (url.pathname === '/docs' || url.pathname === '/docs/') {
       return Response.redirect(`https://${url.hostname.replace(/^mcp\./, 'api.')}/docs#mcp`, 302);
     }
 
-    if (url.pathname === '/mcp') return handleMcp(req, env, url);
+    if (url.pathname === '/mcp') return (await rateLimited(req, env)) ?? handleMcp(req, env, url);
     if (url.pathname === '/health') return json(200, { status: 'ok', name: SERVER_NAME, version: SERVER_VERSION });
     if (url.pathname === '/' || url.pathname === '') {
       return json(200, {

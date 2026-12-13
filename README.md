@@ -64,6 +64,22 @@ One Cloudflare Worker serves two hostnames:
 Stateless: each request authenticates, builds a server, handles the message
 and tears down. No sessions, no Durable Objects, no stored keys.
 
+### Limits
+
+- **Rate limit:** 120 requests per minute per API key, on both hostnames.
+  The bucket is a SHA-256 of the key (the key itself is never stored); calls
+  without a key share a bucket per client IP. Over the limit you get `429`
+  with `Retry-After: 60` and a JSON error body (`rate_limited`).
+- **Timeout:** every call to the ItemStage API is given 30 seconds. After that
+  a tool returns the error "ItemStage API did not respond within 30 seconds.
+  List before you retry a create." and the proxy returns `504`
+  (`upstream_timeout`). Creates are not idempotent, so list first.
+- **Body size:** the proxy refuses request bodies over 10 MB with `413`
+  (`payload_too_large`).
+- **Maintenance:** when the API reports `mcp_enabled: false`, `/mcp` answers
+  `503` "ItemStage MCP is paused for maintenance." (checked every 30 seconds;
+  the REST proxy is unaffected).
+
 ## Develop
 
 ```bash

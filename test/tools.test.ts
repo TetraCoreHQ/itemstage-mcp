@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { TOOLS, buildRequest } from '../src/tools.js';
 import { bearerFrom, API_KEY_RE, createServer } from '../src/server.js';
-import { ApiClient, ApiError } from '../src/client.js';
+import { ApiClient, ApiError, ApiTimeoutError, timeoutMessage } from '../src/client.js';
 
 const openapi = JSON.parse(readFileSync(new URL('./fixtures/openapi.json', import.meta.url), 'utf8')) as {
   paths: Record<string, Record<string, { operationId: string; 'x-required-scope': string }>>;
@@ -112,5 +112,25 @@ describe('createServer', () => {
   it('builds without touching the network', () => {
     const s = createServer({ apiKey: 'isk_live_' + 'a'.repeat(48), apiBase: 'https://api.test/v1', fetch: (async () => new Response('{}')) as unknown as typeof fetch });
     expect(s).toBeTruthy();
+  });
+});
+
+describe('ApiClient timeouts', () => {
+  const hangingFetch = (async (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+    init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
+  })) as unknown as typeof fetch;
+
+  it('sends an AbortSignal with every call', async () => {
+    let seen: RequestInit | undefined;
+    const f = (async (_url: string, init: RequestInit) => { seen = init; return new Response('{}'); }) as unknown as typeof fetch;
+    await new ApiClient({ baseUrl: 'https://api.test/v1', apiKey: 'k', fetch: f }).call('GET', '/me');
+    expect(seen!.signal).toBeInstanceOf(AbortSignal);
+  });
+  it('maps an upstream timeout to the retry-safely message', async () => {
+    const c = new ApiClient({ baseUrl: 'https://api.test/v1', apiKey: 'k', fetch: hangingFetch, timeoutMs: 20 });
+    const err = await c.call('POST', '/jobs', {}, { name: 'n' }).catch(e => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect(err.message).toMatch(/^ItemStage API did not respond within \d+ seconds\. List before you retry a create\.$/);
+    expect(timeoutMessage()).toBe('ItemStage API did not respond within 30 seconds. List before you retry a create.');
   });
 });
