@@ -276,7 +276,8 @@ ${table(
 <li><strong>Time in location.</strong> Every item carries <code>location_since</code> (when it arrived where it is) and lists add <code>days_in_location</code>; the CSV has <code>Location Since</code> and <code>Days In Location</code> columns. <code>GET /jobs/{id}/storage-days</code> totals the days each item spent at chosen locations inside a billing window, with <code>billable_days</code> as whole days rounded to the nearest (at least one per stay) and <code>days</code> exact. Stays are derived from the move history; an open stay counts to now.</li>
 <li><strong>Photos.</strong> Uploads land in private storage and get the same record the app writes. URLs are signed for one hour; fetch again when they expire.</li>
 <li><strong>Serial numbers.</strong> Omit <code>serial_number</code> on create to take the next number from the job's prefix and padding, the way the app does.</li>
-<li><strong>Rate limits.</strong> None enforced yet beyond the platform defaults. Batch where the API allows it: <code>/answers</code> takes many at once.</li>
+<li><strong>Rate limits.</strong> 120 requests per minute per API key (per client IP without a key). Over the limit the answer is <code>429</code> with <code>Retry-After: 60</code>. Batch where the API allows it: <code>/answers</code> takes many at once.</li>
+<li><strong>Timeouts and body size.</strong> A request to the API is given 30 seconds; after that you get <code>504 upstream_timeout</code>. Request bodies over 10 MB are refused with <code>413</code>.</li>
 <li><strong>Idempotency.</strong> Creates are not idempotent. If a request times out, list before you retry.</li>
 </ul>
 
