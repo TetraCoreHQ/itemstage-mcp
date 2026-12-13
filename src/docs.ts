@@ -230,6 +230,9 @@ ${table(
   row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules') +
   row('POST', '/items/{id}/move', 'write', '<code>{ location_id | location_code, notes?, photo_id?, destination? }</code>, logged in history') +
   row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
+  row('GET', '/items/{id}/contents', 'read', 'Items directly inside this item (any item can be a container); each row carries its own <code>child_count</code>') +
+  row('PUT', '/items/{id}/container', 'write', '<code>{ container_id | container_serial, notes? }</code> puts the item in a container and moves it there; <code>container_id: null</code> takes it out') +
+  row('POST', '/items/{id}/contents', 'write', 'Pack many items into this container in one transaction: <code>{ item_ids | serials, notes? }</code>; refusals come back in <code>skipped</code>') +
   row('POST', '/items/{id}/disposition', 'write', '<code>{ disposition }</code>; must be an active disposition; <code>null</code> clears') +
   row('GET', '/items/{id}/history', 'read', 'Stage transitions and location moves; <code>recorded_at</code> is when it happened on the device, <code>received_at</code> when the server got it (later after offline work)') +
   row('GET', '/items/{id}/location-time', 'read', 'Current stay and total days at every location') +
