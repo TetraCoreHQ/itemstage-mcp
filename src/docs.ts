@@ -299,6 +299,23 @@ ${table(
   row('POST', '/webhook-deliveries/{id}/redeliver', 'admin', 'Send a delivery again with the same event id and payload'),
 )}
 
+<h3 id="ep-organizations">Organisations and transfers</h3>
+<p>An organisation groups the facilities (workspaces) of one Multi-site customer. Organisation routes need a user API key; service keys get <code>403</code>.</p>
+${table(
+  row('GET', '/organizations', 'read', 'Organisations you belong to, with your role, <code>facility_count</code> and <code>member_count</code>') +
+  row('GET', '/organizations/{id}', 'read', 'Its facilities and members') +
+  row('GET', '/organizations/{id}/rollup', 'read', 'Per facility and combined: live items by stage, weekly throughput, aging and stuck items, storage days, and valuation totals of entered values (cents). <code>?facility_id</code>, <code>?from</code>, <code>?to</code> (default the last 12 weeks, at most 366 days), <code>?stuck_hours</code> (default 72). Org owners and viewers') +
+  row('POST', '/items/{id}/transfer', 'write', '<code>{ destination_job_id, location_id?, note? }</code>: moves the item, and anything packed inside it, to a job in another facility of the same organisation. The sending facility no longer has it; photos are copied (<code>photos_copied</code>, <code>photo_copy_failures</code>). Both facilities need the Multi-site plan (<code>403 plan_upgrade_required</code>) and you must be owner or admin in both (<code>403 forbidden</code>). Compliance (R2v3) items are never transferred (<code>409 transfer_refused</code>). Takes <code>dry_run</code>'),
+)}
+
+<h3 id="ep-compliance-archive">Compliance archive</h3>
+<p>For the owner of an R2v3 workspace: one ZIP with every certificate, the sanitisation, sampling, verification, vendor and shipment records, items, chain of custody and the event journal with its hash-chain check. <code>manifest.json</code> lists each file with its SHA-256. Anyone else gets <code>403</code>.</p>
+${table(
+  row('POST', '/compliance/archives', 'write', 'Queue an archive; answers <code>202</code> with it (or with the one already queued or running)') +
+  row('GET', '/compliance/archives', 'read', 'Archives with <code>status</code> (queued, running, completed, failed), size, SHA-256 and journal verification') +
+  row('GET', '/compliance/archives/{id}', 'read', 'One archive; once completed it carries <code>download_url</code>, a signed link valid for one hour'),
+)}
+
 <h2 id="webhooks">Webhooks</h2>
 <p>A webhook sends an HTTPS <code>POST</code> to your URL when something happens in the workspace, so you do not have to poll. Owners and admins manage them in the app under <strong>Settings → Integrations</strong> or with the endpoints above. Webhooks are available on the Operator plan and above.</p>
 <table><thead><tr><th>Event</th><th>Sent when</th></tr></thead><tbody>
@@ -405,7 +422,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 </ul>
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 112 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 119 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
@@ -451,11 +468,11 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 <h2 id="assistants">Guardrails for AI assistants</h2>
 <p>Assistants act with the key of the person who connected them, so every permission and workflow rule above applies. Three more guardrails are there for them.</p>
 <ul>
-<li><strong>Dry runs.</strong> <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code> take <code>dry_run: true</code>. The request runs in full and is then rolled back. The answer is what the real call would return (moved and skipped items with reasons, rows a template would add, answers that would change) plus <code>"dry_run": true</code>. Nothing is written. Other routes refuse <code>dry_run</code> with <code>400</code>. The MCP tools ask assistants to dry-run any bulk change over 20 items and show the result first.</li>
+<li><strong>Dry runs.</strong> <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code>, <code>PUT /items/{id}/answers</code> and <code>POST /items/{id}/transfer</code> take <code>dry_run: true</code>. The request runs in full and is then rolled back. The answer is what the real call would return (moved and skipped items with reasons, rows a template would add, answers that would change) plus <code>"dry_run": true</code>. Nothing is written. Other routes refuse <code>dry_run</code> with <code>400</code>. The MCP tools ask assistants to dry-run any bulk change over 20 items and show the result first.</li>
 <li><strong>Assistants may not delete.</strong> An owner or admin can turn this on in the app under Settings, API keys (or <code>PATCH /settings</code> with <code>assistants_may_not_delete</code>). While it is on, deletes sent through the MCP server are refused with <code>403 assistant_delete_disabled</code>. An assistant cannot change the setting itself.</li>
 <li><strong>Daily write cap.</strong> 2,000 writes per key per day, as above, so a runaway loop cannot rewrite a workspace.</li>
 </ul>
-<p>Every MCP tool also carries the standard hints: <code>readOnlyHint</code> on reads, <code>destructiveHint</code> on deletes and revokes, <code>idempotentHint</code> where repeating a call changes nothing more, and <code>openWorldHint: false</code> (tools only touch your workspace).</p>
+<p>Every MCP tool also carries the standard hints: <code>readOnlyHint</code> on reads, <code>destructiveHint</code> on deletes, revokes and item transfers, <code>idempotentHint</code> where repeating a call changes nothing more, and <code>openWorldHint: false</code> (tools only touch your workspace).</p>
 
 <h2 id="versioning">Versioning and deprecation</h2>
 <p>The path carries the major version, <code>/v1</code>. Within v1 we keep existing integrations working.</p>
@@ -467,6 +484,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 
 <h3 id="changelog">Changelog</h3>
 <ul>
+<li><strong>2026-12-18.</strong> Added: <a href="#ep-organizations">organisations</a> (<code>/organizations</code>, <code>/organizations/{id}</code>, <code>/organizations/{id}/rollup</code>) and <code>POST /items/{id}/transfer</code> for Multi-site customers; the <a href="#ep-compliance-archive">compliance archive</a> (<code>/compliance/archives</code>) for R2v3 workspaces. No breaking changes.</li>
 <li><strong>2026-12-17.</strong> Added: valuation fields on items (<code>quantity</code>, <code>age_years</code>, <code>rcv_cents</code>, <code>acv_cents</code>, <code>lkq_note</code>, <code>total_loss</code>, <code>valuation_source</code>), <code>/jobs/{id}/valuation</code>, <code>/jobs/{id}/non-salvage</code> and the <code>nonsalvage_csv</code> / <code>nonsalvage_xlsx</code> export formats; vault coordinates and capacity on locations and <code>/vault</code>; carrier programs (<code>/carrier-programs</code>, <code>PUT /jobs/{id}/carrier-program</code>, <code>/items/{id}/program-check</code>). Advancing an item in a job with a carrier program can now be refused for the program's photos or answers. No breaking changes.</li>
 <li><strong>2026-12-15.</strong> Added: <a href="#webhooks">webhooks</a> (<code>/webhooks</code>, signed deliveries with retries); <a href="#service-keys">service keys</a> (<code>principal_type</code> on <code>POST /api-keys</code>, <code>POST /api-keys/{id}/convert-to-service</code>); the <a href="#idempotency"><code>Idempotency-Key</code></a> header; chain-of-custody reports as HTML and PDF (<code>/items/{id}/custody.html</code>, <code>/items/{id}/custody.pdf</code>, <code>format</code> on <code>GET /jobs/{id}/export</code>). Every request is now bound to its key's workspace.</li>
 <li><strong>2026-12-15.</strong> Added: a workspace limit of 300 requests per minute across all keys; a daily cap of 2,000 writes per key (<code>429 daily_mutation_cap</code>); <code>dry_run</code> on <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code>; the <code>assistants_may_not_delete</code> setting (<code>403 assistant_delete_disabled</code>); this versioning policy. No breaking changes.</li>
