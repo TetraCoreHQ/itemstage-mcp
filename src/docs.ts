@@ -197,7 +197,12 @@ ${table(
   row('PATCH', '/jobs/{id}', 'write', 'Name, description, loss type, active flag, serial settings') +
   row('DELETE', '/jobs/{id}', 'write', 'Delete (refused while it has items)') +
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
-  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several. <code>?format=html</code> or <code>?format=pdf</code> for the chain-of-custody report') +
+  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several. <code>?format=html</code> or <code>?format=pdf</code> for the chain-of-custody report; <code>?format=xlsx</code> for the contents spreadsheet, <code>?format=xlsx_zip</code> for it with the photos (files from the REST API; the MCP tool returns the CSV)') +
+  row('POST', '/jobs/{id}/import', 'write', 'Create items from a CSV (owner or admin); takes <code>dry_run</code>') +
+  row('GET', '/reports/technician-throughput', 'read', 'Items per active hour per person (owner or admin); <code>?job_id</code>, <code>?from</code>, <code>?to</code>') +
+  row('GET', '/reports/stage-aging', 'read', 'Items longest in their current stage (owner or admin)') +
+  row('GET', '/reports/stuck-items', 'read', 'Items over the hours threshold for their stage; <code>?thresholds=1:48,2:72</code>, <code>?default_hours</code>') +
+  row('GET', '/reports/stage-bottlenecks', 'read', 'Median and 90th percentile hours per stage, and what is there now (owner or admin)') +
   row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
   row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
@@ -390,7 +395,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 </ul>
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 96 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 101 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
