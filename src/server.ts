@@ -13,6 +13,7 @@ export const INSTRUCTIONS = [
   'IDs are UUIDs; list_* tools return them. Never guess an id.',
   'Before a bulk change over 20 items (move_items, pack_items, or the same answers across many items) and before apply_job_template, call the tool with dry_run: true, show the user what would change and what would be skipped, and only then run it for real. A dry run writes nothing.',
   'Deletes cannot be undone, and a workspace can switch them off for assistants (assistant_delete_disabled). Ask the user before any delete_* or revoke_* call. Writes are capped per key per day (daily_mutation_cap); when you hit it, stop and tell the user.',
+  'API key and webhook secrets appear in a response once (create_api_key, create_webhook, rotate_webhook_secret): show them to the user once and never repeat them later.',
   'Errors come back with the API\'s own code and message plus a request_id to quote when reporting problems.',
 ].join('\n');
 

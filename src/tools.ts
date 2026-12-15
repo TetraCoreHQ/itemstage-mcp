@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (69 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (88 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -99,11 +99,33 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_disposition', title: 'Delete a disposition', description: 'Delete a disposition. Prefer update_disposition with is_active=false when items already use it.', method: 'DELETE', path: '/dispositions/{id}', scope: 'admin', input: { id: uuid('Disposition id') }, destructive: true }),
   t({ name: 'list_users', title: 'Workspace members', description: 'People in the workspace with their roles and approval status.', method: 'GET', path: '/users', scope: 'read', input: {}, readOnly: true }),
-  t({ name: 'list_api_keys', title: 'API keys', description: 'API keys in the workspace (prefix, scopes, last used, revoked). Secrets are never returned.', method: 'GET', path: '/api-keys', scope: 'admin', input: {}, readOnly: true }),
-  t({ name: 'create_api_key', title: 'Create an API key', description: 'Create an API key. The secret is in the response once; store it immediately. Admin scope can only be granted by the workspace owner.', method: 'POST', path: '/api-keys', scope: 'admin', input: {
+  t({ name: 'list_api_keys', title: 'API keys', description: 'API keys in the workspace (prefix, scopes, principal_type user or service, who created it, last used, revoked). Secrets are never returned.', method: 'GET', path: '/api-keys', scope: 'admin', input: {}, readOnly: true }),
+  t({ name: 'create_api_key', title: 'Create an API key', description: 'Create an API key. The secret is in the response once; show it to the user once and do not repeat it later. Admin scope can only be granted by the workspace owner. principal_type service makes a service key: it acts as the workspace itself rather than as you, so it keeps working if you leave the workspace.', method: 'POST', path: '/api-keys', scope: 'admin', input: {
     name: z.string().min(1), scopes: z.array(z.enum(['read', 'write', 'admin'])).optional().describe('Default read + write'), expires_at: z.string().datetime().optional(),
+    principal_type: z.enum(['user', 'service']).optional().describe('user (default): acts as the person who creates it. service: acts as the workspace and survives member removal'),
   } }),
+  t({ name: 'convert_api_key_to_service', title: 'Convert a key to a service key', description: 'Turn a user key into a service key. It keeps its secret and id, and from then on acts as the workspace instead of the person who created it, so it keeps working after that person leaves. A key with the admin scope needs the workspace owner. Ask the user first.', method: 'POST', path: '/api-keys/{id}/convert-to-service', scope: 'admin', input: { id: uuid('Key id') }, idempotent: true }),
   t({ name: 'revoke_api_key', title: 'Revoke an API key', description: 'Revoke an API key immediately. Cannot be undone.', method: 'DELETE', path: '/api-keys/{id}', scope: 'admin', input: { id: uuid('Key id') }, destructive: true }),
+
+  // ── Webhooks ─────────────────────────────────────────────────────────────
+  t({ name: 'list_webhook_event_types', title: 'Webhook event types', description: 'The event types a webhook can subscribe to, with what each one means.', method: 'GET', path: '/webhooks/events', scope: 'read', input: {}, readOnly: true }),
+  t({ name: 'list_webhooks', title: 'Webhooks', description: 'Webhooks in the workspace: URL, events, active, and whether deliveries are failing (failing_since, disabled_reason). Secrets are never returned.', method: 'GET', path: '/webhooks', scope: 'admin', input: {}, readOnly: true }),
+  t({ name: 'get_webhook', title: 'Webhook detail', description: 'One webhook (no secret).', method: 'GET', path: '/webhooks/{id}', scope: 'admin', input: { id: uuid('Webhook id') }, readOnly: true }),
+  t({ name: 'create_webhook', title: 'Create a webhook', description: 'Send ItemStage events to an https URL. The response holds the signing secret once: show it to the user once so they can store it, and do not repeat it later. Not available on the Starter plan.', method: 'POST', path: '/webhooks', scope: 'admin', input: {
+    url: z.string().url().describe('https URL that receives the POSTs (port 443)'),
+    events: z.array(z.string().min(1)).min(1).describe('Event types from list_webhook_event_types, e.g. item.created, item.moved'),
+    description: z.string().max(200).optional().describe('A note for people reading the list'),
+  } }),
+  t({ name: 'update_webhook', title: 'Change a webhook', description: 'Change the URL, events or description, or switch it off and on (active). Switching it off cancels deliveries still waiting; switching it on again clears a failure shutdown.', method: 'PATCH', path: '/webhooks/{id}', scope: 'admin', input: {
+    id: uuid('Webhook id'), url: z.string().url().optional(), events: z.array(z.string().min(1)).min(1).optional(), active: z.boolean().optional(), description: z.string().max(200).optional(),
+  }, idempotent: true }),
+  t({ name: 'delete_webhook', title: 'Delete a webhook', description: 'Delete a webhook and its delivery log. Cannot be undone. Ask the user first.', method: 'DELETE', path: '/webhooks/{id}', scope: 'admin', input: { id: uuid('Webhook id') }, destructive: true }),
+  t({ name: 'rotate_webhook_secret', title: 'Rotate a webhook secret', description: 'Replace the signing secret. The old one stops working at once. The new secret is in the response once: show it to the user once.', method: 'POST', path: '/webhooks/{id}/rotate-secret', scope: 'admin', input: { id: uuid('Webhook id') } }),
+  t({ name: 'send_test_webhook', title: 'Send a test event', description: 'Queue a webhook.test event to the webhook. It goes out within about a minute; check list_webhook_deliveries for the result.', method: 'POST', path: '/webhooks/{id}/test', scope: 'admin', input: { id: uuid('Webhook id') } }),
+  t({ name: 'list_webhook_deliveries', title: 'Webhook deliveries', description: 'Recent deliveries for a webhook, newest first: event type, state (pending, delivered, failed, canceled), attempts, last HTTP status and error.', method: 'GET', path: '/webhooks/{id}/deliveries', scope: 'admin', input: {
+    id: uuid('Webhook id'), state: z.enum(['pending', 'delivered', 'failed', 'canceled']).optional(), ...paging,
+  }, query: ['state', 'limit', 'offset'], readOnly: true }),
+  t({ name: 'redeliver_webhook_delivery', title: 'Send a delivery again', description: 'Send a past delivery again as a new delivery with the same event id and payload, so a receiver that de-duplicates on the event id treats it as the same event.', method: 'POST', path: '/webhook-deliveries/{id}/redeliver', scope: 'admin', input: { id: uuid('Delivery id') } }),
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
   t({ name: 'list_jobs', title: 'Jobs', description: 'List jobs (projects) in the workspace, newest first. Inactive jobs are hidden unless include_inactive is true.', method: 'GET', path: '/jobs', scope: 'read', input: {
@@ -122,6 +144,7 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_job', title: 'Delete a job', description: 'Delete a job. Refused while it still has items; deactivate with update_job instead to hide it.', method: 'DELETE', path: '/jobs/{id}', scope: 'write', input: { id: uuid('Job id') }, destructive: true }),
   t({ name: 'apply_job_template', title: 'Apply a template to a job', description: 'Copy a template\'s areas, positions, team and questions into an existing job. Call with dry_run: true first to see what it would add.', method: 'POST', path: '/jobs/{id}/apply-template', scope: 'write', input: { id: uuid('Job id'), template_id: uuid('Template id'), dry_run: dryRun } }),
+  t({ name: 'export_job_custody_report', title: 'Chain-of-custody report for a job', description: 'The job\'s chain-of-custody report as print-ready HTML (up to 50 items; use get_item_custody_report for one item). Returns the HTML text. For a PDF file, call the REST API with format=pdf.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id'), format: z.enum(['html']).default('html').describe('html') }, query: ['format'], text: true, readOnly: true }),
   t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. A question answered at more than one stage gets one column per stage, headed "Question (Stage)". Returns the CSV text.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
   t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded to the nearest, at least 1 per stay); plus job totals. Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
     id: uuid('Job id'), location_ids: z.string().optional().describe('Comma-separated location ids; omit for all'),
@@ -258,6 +281,7 @@ export const TOOLS: ToolDef[] = [
   } }),
   t({ name: 'get_photo', title: 'Photo detail', description: 'One photo with a fresh signed URL.', method: 'GET', path: '/photos/{id}', scope: 'read', input: { id: uuid('Photo id') }, readOnly: true }),
   t({ name: 'delete_photo', title: 'Remove a photo', description: 'Remove a photo (owner or admin). The file is kept for 30 days and can be restored.', method: 'DELETE', path: '/photos/{id}', scope: 'write', input: { id: uuid('Photo id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
+  t({ name: 'get_item_custody_report', title: 'Chain-of-custody report for an item', description: 'One item\'s chain-of-custody report as print-ready HTML: stage and location history, answers, photo fingerprints, changes and the journal fingerprint. Returns the HTML text. A PDF of the same report is at GET /items/{id}/custody.pdf in the REST API.', method: 'GET', path: '/items/{id}/custody.html', scope: 'read', input: { id: uuid('Item id') }, text: true, readOnly: true }),
   t({ name: 'restore_photo', title: 'Restore a removed photo', description: 'Bring back a photo removed in the last 30 days.', method: 'POST', path: '/photos/{id}/restore', scope: 'write', input: { id: uuid('Photo id') }, idempotent: true }),
 ];
 
