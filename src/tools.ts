@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (101 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation.
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -64,6 +64,38 @@ const questionFields = {
 };
 
 const t = (d: ToolDef): ToolDef => d;
+
+/** Plan 3.3: vault coordinates on a location. */
+const vaultFields = {
+  aisle: z.string().max(40).nullable().optional().describe('Vault aisle (free text, e.g. A or 12); null clears'),
+  bay: z.string().max(40).nullable().optional().describe('Bay within the aisle'),
+  shelf: z.string().max(40).nullable().optional().describe('Shelf or level within the bay'),
+  bin: z.string().max(40).nullable().optional().describe('Bin or slot on the shelf'),
+  capacity: z.number().int().min(1).max(100000).nullable().optional().describe('Units the location holds; a container counts as one'),
+};
+
+/** Plan 3.2: valuation fields. Values are entered or imported, never computed. */
+const valuationFields = {
+  quantity: z.number().int().min(1).max(1000000).optional().describe('How many of this item the line covers (default 1)'),
+  age_years: z.number().min(0).max(1000).nullable().optional().describe('Age in years'),
+  rcv_cents: z.number().int().min(0).nullable().optional().describe('Replacement cost value of the line in cents, as given by the user or a document. Never estimate it'),
+  acv_cents: z.number().int().min(0).nullable().optional().describe('Actual cash value of the line in cents, as given by the user or a document. Never estimate it'),
+  lkq_note: z.string().max(2000).nullable().optional().describe('Like kind and quality note: the comparable item behind the value'),
+  total_loss: z.boolean().optional().describe('The item is a total loss (it goes on the non-salvage list)'),
+  valuation_source: z.enum(['manual', 'import', 'partner']).nullable().optional().describe('Where the values came from; defaults to manual when a value changes'),
+};
+
+/** Plan 3.10: carrier program fields. */
+const programFields = {
+  notes: z.string().max(4000).nullable().optional(),
+  photo_minimums: z.record(z.string().regex(/^[1-8]$/), z.number().int().min(0).max(50)).optional().describe('Minimum photos per stage, e.g. {"1": 4, "3": 2}'),
+  required_questions: z.array(z.object({
+    text: z.string().min(1).max(500),
+    stage: stageId.nullable().optional().describe('Stage it must be answered at before the item leaves; empty = every stage'),
+    type: z.enum(['yes_no', 'text', 'number', 'photo', 'signature']).optional().describe('Question type used when the question is added to a job (default yes_no)'),
+  })).max(50).optional().describe('Questions every linked job must answer'),
+  is_active: z.boolean().optional().describe('false archives the program'),
+};
 
 /** Shared filters of the /reports routes. */
 const reportRange = {
@@ -163,7 +195,7 @@ export const TOOLS: ToolDef[] = [
     dry_run: dryRun,
   } }),
   t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. A question answered at more than one stage gets one column per stage, headed "Question (Stage)". Returns the CSV text. The contents spreadsheet (format=xlsx) and the spreadsheet with photos (format=xlsx_zip) are files: get them from the REST API, GET /jobs/{id}/export?format=xlsx.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
-  t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded to the nearest, at least 1 per stay); plus job totals. Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
+  t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded to the nearest, at least 1 per stay), with the location\'s vault aisle, bay, shelf and bin; plus job totals and aisle_bay_groups (totals per aisle and bay). Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
     id: uuid('Job id'), location_ids: z.string().optional().describe('Comma-separated location ids; omit for all'),
     from: z.string().optional().describe('ISO start of the billing window, inclusive'), to: z.string().optional().describe('ISO end of the window, exclusive'),
   }, query: ['location_ids', 'from', 'to'], readOnly: true }),
@@ -174,13 +206,16 @@ export const TOOLS: ToolDef[] = [
     id: uuid('Job id'), name: z.string().min(1), location_type: z.string().optional().describe('general, area, rack, shelf, trailer… (default general)'),
     description: z.string().optional(), parent_id: uuid('Area to nest inside').optional(),
     asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
+    ...vaultFields,
   } }),
   t({ name: 'get_location', title: 'Location detail', description: 'One location with its parent area, its label code and the barcode payload (ISL-<code>) printed on its label.', method: 'GET', path: '/locations/{id}', scope: 'read', input: { id: uuid('Location id') }, readOnly: true }),
   t({ name: 'resolve_scan', title: 'Resolve a scanned barcode', description: 'Turn a scanned payload into an item (by serial) or a location (by its ISL- label code) within a job. A shared template label the job does not have yet is added to the job (added: true). Returns kind: item | location | unknown | unknown_location | location_other_job | ambiguous_item.', method: 'GET', path: '/jobs/{id}/scan', scope: 'read', input: { id: uuid('Job id'), payload: z.string().min(1).max(200).describe('The scanned text') }, query: ['payload'], readOnly: true }),
-  t({ name: 'update_location', title: 'Edit a location', description: 'Rename a location, change its type or description, or move it under another area (parent_id null = top level).', method: 'PATCH', path: '/locations/{id}', scope: 'write', input: {
+  t({ name: 'update_location', title: 'Edit a location', description: 'Rename a location, change its type or description, move it under another area (parent_id null = top level), or set its vault aisle, bay, shelf, bin and capacity.', method: 'PATCH', path: '/locations/{id}', scope: 'write', input: {
     id: uuid('Location id'), name: z.string().optional(), location_type: z.string().optional(), description: z.string().optional(), parent_id: z.string().uuid().nullable().optional(),
     asks_destination: z.boolean().optional().describe('Ask "Delivered to" when an item arrives here'),
+    ...vaultFields,
   }, idempotent: true }),
+  t({ name: 'get_vault', title: 'Vault view', description: 'Every location with its aisle, bay, shelf, bin and capacity, and what is there now: units (a container counts as one), containers, contents_count (items inside those containers), over_capacity and near_capacity (90% or more). job_id limits it to one job.', method: 'GET', path: '/vault', scope: 'read', input: { job_id: uuid('Job id').optional() }, query: ['job_id'], readOnly: true }),
   t({ name: 'delete_location', title: 'Delete a location', description: 'Delete a location. Refused while items are at it or positions are nested in it.', method: 'DELETE', path: '/locations/{id}', scope: 'write', input: { id: uuid('Location id') }, destructive: true }),
 
   // ── Team ─────────────────────────────────────────────────────────────────
@@ -248,17 +283,36 @@ export const TOOLS: ToolDef[] = [
     created_after: z.string().datetime().optional(), created_before: z.string().datetime().optional(), updated_after: z.string().datetime().optional(),
     ...paging,
   }, query: ['job_id', 'stage', 'disposition', 'location_id', 'container_id', 'search', 'created_after', 'created_before', 'updated_after', 'limit', 'offset'], readOnly: true }),
-  t({ name: 'get_item', title: 'Item detail', description: 'One item with stage, job, location path, assignment, disposition and photo counts.', method: 'GET', path: '/items/{id}', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
+  t({ name: 'get_item', title: 'Item detail', description: 'One item with stage, job, location path, assignment, disposition, photo counts and valuation (quantity, age_years, rcv_cents, acv_cents, lkq_note, total_loss, valuation_source).', method: 'GET', path: '/items/{id}', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'create_item', title: 'Create an item', description: 'Create an item in a job. Omit serial_number to take the next number from the job\'s serial settings.', method: 'POST', path: '/items', scope: 'write', input: {
     job_id: uuid('Job id'), serial_number: z.string().optional(), model_number: z.string().optional(), location_id: uuid('Starting location').optional(),
     assigned_to: uuid('Team member id').optional(), notes: z.string().optional(), make: z.string().optional(), media_type: z.string().optional(),
     capacity: z.string().optional(), lot_quantity: z.number().int().optional(),
   } }),
-  t({ name: 'update_item', title: 'Update an item', description: 'Edit item fields. Stage changes go through advance_item and location changes through move_item.', method: 'PATCH', path: '/items/{id}', scope: 'write', input: {
+  t({ name: 'update_item', title: 'Update an item', description: 'Edit item fields, including valuation (quantity, age, RCV and ACV in cents, LKQ note, total loss, value source). Only record values the user or a document gave you; ItemStage does not price items, so never estimate RCV or ACV. Stage changes go through advance_item and location changes through move_item.', method: 'PATCH', path: '/items/{id}', scope: 'write', input: {
     id: uuid('Item id'), serial_number: z.string().optional(), model_number: z.string().optional(), notes: z.string().optional(),
     assigned_to: z.string().uuid().nullable().optional(), disposition: z.string().nullable().optional(), status: z.string().optional(),
     make: z.string().optional(), media_type: z.string().optional(), capacity: z.string().optional(), lot_quantity: z.number().int().optional(),
+    ...valuationFields,
   }, idempotent: true }),
+  t({ name: 'get_job_valuation', title: 'Valuation totals for a job', description: 'Total-loss item count with their RCV and ACV sums (cents), how many have no value yet, and the same sums for the whole non-salvage list. Sums of entered values only.', method: 'GET', path: '/jobs/{id}/valuation', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
+  t({ name: 'get_non_salvage_list', title: 'Non-salvage list', description: 'Total-loss items and items with a negative disposition (for example red tag), with quantity, age, RCV, ACV (cents), LKQ note and value source, plus totals. For the CSV use export_non_salvage_csv; the XLSX file is at GET /jobs/{id}/export?format=nonsalvage_xlsx in the REST API.', method: 'GET', path: '/jobs/{id}/non-salvage', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
+  t({ name: 'export_non_salvage_csv', title: 'Export the non-salvage list as CSV', description: 'The non-salvage list of a job as CSV text, with RCV and ACV in dollars and a totals row. Returns the CSV text.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id'), format: z.enum(['nonsalvage_csv']).default('nonsalvage_csv').describe('nonsalvage_csv') }, query: ['format'], text: true, readOnly: true }),
+
+  // ── Carrier / TPA programs ──────────────────────────────────────────────
+  t({ name: 'list_carrier_programs', title: 'Carrier programs', description: 'Carrier / TPA programs of the workspace with their photo minimums per stage, required questions and how many jobs use each. include_inactive lists archived ones too.', method: 'GET', path: '/carrier-programs', scope: 'read', input: { include_inactive: z.boolean().optional() }, query: ['include_inactive'], readOnly: true }),
+  t({ name: 'get_carrier_program', title: 'Carrier program detail', description: 'One program and the jobs linked to it.', method: 'GET', path: '/carrier-programs/{id}', scope: 'read', input: { id: uuid('Program id') }, readOnly: true }),
+  t({ name: 'create_carrier_program', title: 'Add a carrier program', description: 'Add a carrier / TPA program (owner or admin): photo minimums per stage and required questions. Jobs linked to it must meet them before an item leaves a stage.', method: 'POST', path: '/carrier-programs', scope: 'admin', input: {
+    name: z.string().min(1).max(120), ...programFields, dry_run: dryRun,
+  } }),
+  t({ name: 'update_carrier_program', title: 'Change a carrier program', description: 'Change a program. New requirements apply to the next stage move in every linked job. Questions are copied into a job when it is linked, so link a job again to add new questions to it.', method: 'PATCH', path: '/carrier-programs/{id}', scope: 'admin', input: {
+    id: uuid('Program id'), name: z.string().min(1).max(120).optional(), ...programFields, dry_run: dryRun,
+  }, idempotent: true }),
+  t({ name: 'delete_carrier_program', title: 'Delete a carrier program', description: 'Delete a program. Linked jobs keep their questions and lose the extra requirements. To keep it on record, archive it with update_carrier_program is_active=false. Ask the user first.', method: 'DELETE', path: '/carrier-programs/{id}', scope: 'admin', input: { id: uuid('Program id') }, destructive: true }),
+  t({ name: 'set_job_carrier_program', title: 'Link a job to a carrier program', description: 'Link a job to a program (owner or admin), or unlink it with program_id null. Linking adds the program\'s questions the job does not have yet, as required questions.', method: 'PUT', path: '/jobs/{id}/carrier-program', scope: 'write', input: {
+    id: uuid('Job id'), program_id: z.string().uuid().nullable().describe('Program id; null unlinks'), dry_run: dryRun,
+  }, idempotent: true }),
+  t({ name: 'get_item_program_check', title: 'What the carrier program still needs', description: 'Before advancing an item: the photos and answers its job\'s carrier program still needs at the current stage (photos_missing, questions_missing). null when the job has no program.', method: 'GET', path: '/items/{id}/program-check', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'delete_item', title: 'Remove an item', description: 'Remove an item (owner or admin). It is hidden from lists and exports, its history is kept, and it can be restored for 30 days. Refused while it has items inside.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
   t({ name: 'restore_item', title: 'Restore a removed item', description: 'Bring back an item removed in the last 30 days, with its history and photos.', method: 'POST', path: '/items/{id}/restore', scope: 'write', input: { id: uuid('Item id') }, idempotent: true }),
   // ── Reports (plan 2.13) ──────────────────────────────────────────────────
@@ -299,7 +353,7 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'list_removed', title: 'Removed items and photos', description: 'Items and photos removed from a job, with who removed them, when, why, and until when they can be restored (owner or admin).', method: 'GET', path: '/jobs/{id}/removed', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
   t({ name: 'get_item_events', title: 'Item events', description: 'Everything recorded for an item, oldest first: stage and location moves, answers, photos, removals and restores, with who and when.', method: 'GET', path: '/items/{id}/events', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
-  t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),
+  t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule, and the job\'s carrier program when it has one. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),
   t({ name: 'move_item', title: 'Move to a location', description: 'Move an item to another location in the same job, logging who, when, notes and an optional photo. Name the location by id or by the code on its label. Refused while a required location-bound question is unanswered.', method: 'POST', path: '/items/{id}/move', scope: 'write', input: {
     id: uuid('Item id'), location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
     notes: z.string().optional(), photo_id: uuid('Existing photo of this item').optional(),
