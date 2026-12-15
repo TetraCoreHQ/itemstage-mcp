@@ -5,7 +5,7 @@ import { annotationsFor, INSTRUCTIONS, dryRunConfirmed } from '../src/server.js'
 import { ApiClient, CLIENT_HEADER } from '../src/client.js';
 import { docsHtml } from '../src/docs.js';
 
-const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions', 'update_pack_back'];
+const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions', 'update_pack_back', 'import_items'];
 
 describe('tool annotations (plan 2.18)', () => {
   it('every tool gets all four hints and openWorldHint is always false', () => {

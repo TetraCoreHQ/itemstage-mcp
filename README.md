@@ -13,7 +13,7 @@ so the same permissions and workflow gates apply as in the app.
   person who created it; a service key acts as the workspace and keeps working
   when that person leaves.
 - **Plans:** included on every ItemStage plan.
-- **Tools:** 96, one per API operation. Names are plain verbs: `list_jobs`,
+- **Tools:** 101, one per API operation. Names are plain verbs: `list_jobs`,
   `create_item`, `move_item`, `advance_item`, `answer_item_questions`,
   `upload_item_photo`, `export_job_csv`, …
 

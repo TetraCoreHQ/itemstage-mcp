@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (96 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (101 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -64,6 +64,13 @@ const questionFields = {
 };
 
 const t = (d: ToolDef): ToolDef => d;
+
+/** Shared filters of the /reports routes. */
+const reportRange = {
+  job_id: z.string().uuid().optional().describe('One job (default: every job except sample jobs)'),
+  from: z.string().optional().describe('ISO time (default 30 days before to)'),
+  to: z.string().optional().describe('ISO time (default now)'),
+};
 
 /** Shared input for the tools whose API route takes dry_run. */
 const dryRun = z.boolean().optional().describe('true: run the whole request, report what would change (and what would be refused), then roll it back. Nothing is written');
@@ -145,7 +152,17 @@ export const TOOLS: ToolDef[] = [
   t({ name: 'delete_job', title: 'Delete a job', description: 'Delete a job. Refused while it still has items; deactivate with update_job instead to hide it.', method: 'DELETE', path: '/jobs/{id}', scope: 'write', input: { id: uuid('Job id') }, destructive: true }),
   t({ name: 'apply_job_template', title: 'Apply a template to a job', description: 'Copy a template\'s areas, positions, team and questions into an existing job. Call with dry_run: true first to see what it would add.', method: 'POST', path: '/jobs/{id}/apply-template', scope: 'write', input: { id: uuid('Job id'), template_id: uuid('Template id'), dry_run: dryRun } }),
   t({ name: 'export_job_custody_report', title: 'Chain-of-custody report for a job', description: 'The job\'s chain-of-custody report as print-ready HTML (up to 50 items; use get_item_custody_report for one item). Returns the HTML text. For a PDF file, call the REST API with format=pdf.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id'), format: z.enum(['html']).default('html').describe('html') }, query: ['format'], text: true, readOnly: true }),
-  t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. A question answered at more than one stage gets one column per stage, headed "Question (Stage)". Returns the CSV text.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
+  t({ name: 'import_items', title: 'Import items from a CSV', description: 'Create items in a job from CSV text (owner or admin). Items start in the first stage. Without a mapping, common headers are matched (Serial, Model or Description, Location or Room, Notes, Disposition, Make or Brand, and question texts). Missing locations are added unless create_locations is false. Sending the same file again creates nothing new. Up to 5,000 rows.' + BULK_RULE, method: 'POST', path: '/jobs/{id}/import', scope: 'write', input: {
+    id: uuid('Job id'),
+    csv: z.string().min(1).describe('The CSV file as text, header row first'),
+    mapping: z.object({
+      fields: z.record(z.string(), z.string()).optional().describe('serial, model, location, notes, disposition or make -> CSV header'),
+      answers: z.record(z.string(), z.string()).optional().describe('question id -> CSV header'),
+    }).optional().describe('Which CSV columns go where; omit to match headers by name'),
+    create_locations: z.boolean().optional().describe('Add missing locations to the job (default true)'),
+    dry_run: dryRun,
+  } }),
+  t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. A question answered at more than one stage gets one column per stage, headed "Question (Stage)". Returns the CSV text. The contents spreadsheet (format=xlsx) and the spreadsheet with photos (format=xlsx_zip) are files: get them from the REST API, GET /jobs/{id}/export?format=xlsx.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
   t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded to the nearest, at least 1 per stay); plus job totals. Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
     id: uuid('Job id'), location_ids: z.string().optional().describe('Comma-separated location ids; omit for all'),
     from: z.string().optional().describe('ISO start of the billing window, inclusive'), to: z.string().optional().describe('ISO end of the window, exclusive'),
@@ -244,6 +261,16 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_item', title: 'Remove an item', description: 'Remove an item (owner or admin). It is hidden from lists and exports, its history is kept, and it can be restored for 30 days. Refused while it has items inside.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
   t({ name: 'restore_item', title: 'Restore a removed item', description: 'Bring back an item removed in the last 30 days, with its history and photos.', method: 'POST', path: '/items/{id}/restore', scope: 'write', input: { id: uuid('Item id') }, idempotent: true }),
+  // ── Reports (plan 2.13) ──────────────────────────────────────────────────
+  t({ name: 'report_technician_throughput', title: 'Technician throughput', description: 'Items per hour per person (owner or admin): stage advances, distinct items advanced, active hours (clock hours with at least one advance) and items per active hour, from the stage history.', method: 'GET', path: '/reports/technician-throughput', scope: 'read', input: { ...reportRange }, query: ['job_id', 'from', 'to'], readOnly: true }),
+  t({ name: 'report_stage_aging', title: 'Stage aging', description: 'Items longest in their current stage (owner or admin). Live items outside complete stages; from and to filter on when the item was registered.', method: 'GET', path: '/reports/stage-aging', scope: 'read', input: { ...reportRange, limit: z.number().int().min(1).max(500).optional().describe('Default 50') }, query: ['job_id', 'from', 'to', 'limit'], readOnly: true }),
+  t({ name: 'report_stuck_items', title: 'Stuck items', description: 'Items over the hours threshold for their current stage (owner or admin).', method: 'GET', path: '/reports/stuck-items', scope: 'read', input: {
+    ...reportRange,
+    thresholds: z.string().regex(/^\d+:\d+(\.\d+)?(,\d+:\d+(\.\d+)?)*$/).optional().describe('Hours per stage as stage:hours pairs, e.g. 1:48,2:72'),
+    default_hours: z.number().positive().optional().describe('Hours for stages not in thresholds (default 72)'),
+    limit: z.number().int().min(1).max(500).optional().describe('Default 200'),
+  }, query: ['job_id', 'from', 'to', 'thresholds', 'default_hours', 'limit'], readOnly: true }),
+  t({ name: 'report_stage_bottlenecks', title: 'Stage bottlenecks', description: 'For each stage (owner or admin): stays that ended in the range with median and 90th percentile hours, and the items there now with their median hours so far.', method: 'GET', path: '/reports/stage-bottlenecks', scope: 'read', input: { ...reportRange }, query: ['job_id', 'from', 'to'], readOnly: true }),
   // ── Share links, job documents, pack-back (plans 2.2, 2.3, 2.12) ──────────
   t({ name: 'list_job_shares', title: 'Share links of a job', description: 'Read-only share links of a job, newest first, with status (active, expired, revoked), view count and last view. The link itself is never shown again after it is created.', method: 'GET', path: '/jobs/{id}/shares', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
   t({ name: 'create_job_share', title: 'Create a share link', description: 'Create a read-only link to a job (or some items, or one container and its contents) for an adjuster or homeowner. The response has the url once; show it to the user, it cannot be fetched again. Links stay open at most 90 days.', method: 'POST', path: '/jobs/{id}/shares', scope: 'write', input: {
