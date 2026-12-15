@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (89 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (96 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -244,6 +244,32 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_item', title: 'Remove an item', description: 'Remove an item (owner or admin). It is hidden from lists and exports, its history is kept, and it can be restored for 30 days. Refused while it has items inside.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
   t({ name: 'restore_item', title: 'Restore a removed item', description: 'Bring back an item removed in the last 30 days, with its history and photos.', method: 'POST', path: '/items/{id}/restore', scope: 'write', input: { id: uuid('Item id') }, idempotent: true }),
+  // ── Share links, job documents, pack-back (plans 2.2, 2.3, 2.12) ──────────
+  t({ name: 'list_job_shares', title: 'Share links of a job', description: 'Read-only share links of a job, newest first, with status (active, expired, revoked), view count and last view. The link itself is never shown again after it is created.', method: 'GET', path: '/jobs/{id}/shares', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
+  t({ name: 'create_job_share', title: 'Create a share link', description: 'Create a read-only link to a job (or some items, or one container and its contents) for an adjuster or homeowner. The response has the url once; show it to the user, it cannot be fetched again. Links stay open at most 90 days.', method: 'POST', path: '/jobs/{id}/shares', scope: 'write', input: {
+    id: uuid('Job id'),
+    label: z.string().min(1).max(120).describe('Who the link is for, e.g. "Adjuster, State Farm"'),
+    expires_at: z.string().optional().describe('ISO time, at most 90 days ahead'),
+    expires_in_days: z.number().int().min(1).max(90).optional().describe('Instead of expires_at'),
+    scope: z.enum(['job', 'items', 'container']).optional().describe('job (default), items (item_ids) or container (container_id and everything inside it)'),
+    item_ids: z.array(z.string().uuid()).min(1).max(500).optional().describe('For scope items'),
+    container_id: z.string().uuid().optional().describe('For scope container'),
+    include_photos: z.boolean().optional().describe('Default true'),
+    include_signatures: z.boolean().optional().describe('Signatures and signed job documents; default true'),
+    watermark: z.string().max(80).optional().describe('Default: the workspace name'),
+  } }),
+  t({ name: 'revoke_job_share', title: 'Revoke a share link', description: 'Stop a share link working at once (owner or admin).', method: 'DELETE', path: '/jobs/{id}/shares/{share_id}', scope: 'write', input: { id: uuid('Job id'), share_id: uuid('Share link id') }, destructive: true, idempotent: true }),
+  t({ name: 'get_job_events', title: 'Job events', description: 'The job-level journal, oldest first: share links created, revoked and viewed, documents signed and voided, pack-back completed, with who and when.', method: 'GET', path: '/jobs/{id}/events', scope: 'read', input: { id: uuid('Job id'), ...paging }, query: ['limit', 'offset'], readOnly: true }),
+  t({ name: 'list_job_documents', title: 'Signed job documents', description: 'Signed job documents (work authorization, non-salvage acknowledgement, pack-back release, custom), newest first.', method: 'GET', path: '/jobs/{id}/documents', scope: 'read', input: { id: uuid('Job id'), include_void: z.boolean().optional().describe('Also list voided documents') }, query: ['include_void'], readOnly: true }),
+  t({ name: 'get_pack_back', title: 'Pack-back schedule and pick list', description: 'The pack-back schedule (date, window, address, customer) and the pick list: green-tag items not yet delivered, with location, room and container.', method: 'GET', path: '/jobs/{id}/pack-back', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
+  t({ name: 'update_pack_back', title: 'Schedule pack-back', description: 'Set the pack-back date, time window, address and customer name. Completing a pack-back needs a signed release and is done in the apps.', method: 'PATCH', path: '/jobs/{id}/pack-back', scope: 'write', input: {
+    id: uuid('Job id'),
+    customer_name: z.string().max(200).nullable().optional(),
+    scheduled_at: z.string().nullable().optional().describe('ISO time'),
+    window: z.string().max(120).nullable().optional().describe('e.g. "8-10 am"'),
+    address: z.string().max(500).nullable().optional(),
+    dry_run: dryRun,
+  }, idempotent: true }),
   t({ name: 'list_removed', title: 'Removed items and photos', description: 'Items and photos removed from a job, with who removed them, when, why, and until when they can be restored (owner or admin).', method: 'GET', path: '/jobs/{id}/removed', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
   t({ name: 'get_item_events', title: 'Item events', description: 'Everything recorded for an item, oldest first: stage and location moves, answers, photos, removals and restores, with who and when.', method: 'GET', path: '/items/{id}/events', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),

@@ -260,6 +260,11 @@ ${table(
   row('POST', '/photos/{id}/restore', 'write', 'Restore a photo removed in the last 30 days') +
   row('POST', '/items/{id}/restore', 'write', 'Restore an item removed in the last 30 days') +
   row('GET', '/items/{id}/events', 'read', 'Everything recorded for an item, oldest first') +
+  row('GET / POST', '/jobs/{id}/shares', 'read / write', 'Share links of a job; create a read-only link (the url is in the response once)') +
+  row('DELETE', '/jobs/{id}/shares/{share_id}', 'write', 'Revoke a share link (owner or admin)') +
+  row('GET', '/jobs/{id}/events', 'read', 'Job-level journal: share links, signed and voided documents, pack-back') +
+  row('GET', '/jobs/{id}/documents', 'read', 'Signed job documents; ?include_void=true adds voided ones') +
+  row('GET / PATCH', '/jobs/{id}/pack-back', 'read / write', 'Pack-back schedule and pick list; set the schedule') +
   row('GET', '/jobs/{id}/removed', 'read', 'Items and photos removed from a job, and until when they can be restored (owner or admin)') +
   row('GET', '/items/{id}/custody.html', 'read', 'The item\'s chain-of-custody report as print-ready HTML') +
   row('GET', '/items/{id}/custody.pdf', 'read', 'The same report as a PDF'),
@@ -292,6 +297,8 @@ ${table(
 <tr><td><code>signature.captured</code></td><td>A signature question is answered</td></tr>
 <tr><td><code>job.created</code></td><td>A job is created</td></tr>
 <tr><td><code>job.closed</code></td><td>A job is made inactive</td></tr>
+<tr><td><code>job.document_signed</code></td><td>A job document (authorization, release) is signed; <code>data.document</code> has its id, kind, title, signer and hashes</td></tr>
+<tr><td><code>job.packback_completed</code></td><td>Pack-back of a job is completed; <code>data.packback</code> has the release id and delivered counts</td></tr>
 </tbody></table>
 <p><code>webhook.test</code> is sent only by "Send test event" and cannot be subscribed to.</p>
 <h3>What arrives</h3>
@@ -383,7 +390,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 </ul>
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 89 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 96 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
