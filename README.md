@@ -52,6 +52,31 @@ hosted endpoint and send the key as `Authorization: Bearer …`.
    can fix it and retry.
 4. `export_job_csv` for a report.
 
+## Guardrails
+
+- **Tool hints.** Every tool carries MCP annotations: `readOnlyHint` on reads,
+  `destructiveHint` on the `delete_*`, `remove_*`, `revoke_*` and `reset_*`
+  tools, `idempotentHint` where repeating a call changes nothing more, and
+  `openWorldHint: false` on all of them.
+- **Dry runs.** `move_items`, `pack_items`, `apply_job_template` and
+  `answer_item_questions` take `dry_run: true`: the API runs the request,
+  reports what would change and what would be skipped, and rolls it back.
+  Their descriptions and the server instructions tell assistants to dry-run
+  any bulk change over 20 items and show the user the result first.
+- **Assistants may not delete.** A workspace owner or admin can switch this on
+  in the app (Settings, API keys). The API then refuses deletes that come
+  through this server with `assistant_delete_disabled`; the server marks its
+  calls with `x-itemstage-client: mcp`.
+- **Daily write cap.** The API allows 2,000 writes per key per UTC day by
+  default (`daily_mutation_cap` after that); reads keep working.
+
+## API changes
+
+The REST API's versioning and deprecation policy and its dated changelog are
+on the docs site: https://api.itemstage.com/docs#versioning, with the dated
+changelog at https://api.itemstage.com/docs#changelog. Breaking changes get at
+least 90 days' notice and `Deprecation` / `Sunset` headers.
+
 ## Hosting
 
 One Cloudflare Worker serves two hostnames:
@@ -104,10 +129,9 @@ MIT.
 
 ## Status
 
-- 2026-11-25: **live.** Deployed to Cloudflare (TRZ Holdings account) with
-  custom domains `mcp.itemstage.com` and `api.itemstage.com`. Repo:
-  `TetraCoreHQ/itemstage-mcp`. Deploy with `npm run deploy` using
-  the Workers token in the monorepo `.env` (`CLOUDFLARE_WORKERS_API_TOKEN`).
+- 2026-11-25: **live.** Deployed to Cloudflare Workers with custom domains
+  `mcp.itemstage.com` and `api.itemstage.com`; see the private deployment
+  runbook for how to deploy.
 - 2026-11-26: repo public; `@itemstage/mcp@0.1.0` on npm; listed in the
   official MCP registry as `io.github.TetraCoreHQ/itemstage-mcp` (published by
   `.github/workflows/publish.yml` through GitHub OIDC, the only way the org

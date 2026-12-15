@@ -10,6 +10,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Sent on every API call. The API uses it to apply the workspace setting
+ * "assistants may not delete"; it can only ever remove permissions.
+ */
+export const CLIENT_HEADER = 'x-itemstage-client';
+export const CLIENT_NAME = 'mcp';
+
 /** How long one upstream call (headers and body) may take before it is abandoned. */
 export const UPSTREAM_TIMEOUT_MS = 30_000;
 
@@ -57,6 +64,7 @@ export class ApiClient {
       authorization: `Bearer ${this.opts.apiKey}`,
       accept: text ? 'text/csv, application/json' : 'application/json',
       'user-agent': this.opts.userAgent ?? 'itemstage-mcp',
+      [CLIENT_HEADER]: CLIENT_NAME,
     };
     // The signal covers the whole exchange, body included, so a stalled stream cannot hang the tool call.
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.timeoutMs) };

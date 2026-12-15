@@ -23,7 +23,7 @@ export interface ToolDef {
   query?: string[];
   /** Response is not JSON (CSV export). */
   text?: boolean;
-  /** Hints for clients. */
+  /** Hints for clients (MCP tool annotations). */
   readOnly?: boolean;
   destructive?: boolean;
   idempotent?: boolean;
@@ -65,6 +65,11 @@ const questionFields = {
 
 const t = (d: ToolDef): ToolDef => d;
 
+/** Shared input for the tools whose API route takes dry_run. */
+const dryRun = z.boolean().optional().describe('true: run the whole request, report what would change (and what would be refused), then roll it back. Nothing is written');
+/** Appended to bulk tools so assistants rehearse large changes first. */
+const BULK_RULE = ' For more than 20 items, call it with dry_run: true first, show the user what would change and what would be skipped, and only then repeat it without dry_run.';
+
 export const TOOLS: ToolDef[] = [
   // ── Workspace ────────────────────────────────────────────────────────────
   t({ name: 'get_me', title: 'Who am I', description: 'The workspace this key belongs to, the user it acts as, their role, the key scopes and workflow flags. Call this first.', method: 'GET', path: '/me', scope: 'read', input: {}, readOnly: true }),
@@ -84,7 +89,7 @@ export const TOOLS: ToolDef[] = [
     role: z.enum(['intake', 'in_process', 'holding', 'complete']).nullable().optional().describe('Stage role; null resets to the position default'),
     min_photos: z.number().int().min(0).max(20).optional(),
   }, idempotent: true }),
-  t({ name: 'reset_stage', title: 'Reset a stage name', description: 'Put a stage back to its default name, description and colour.', method: 'DELETE', path: '/stages/{order}', scope: 'admin', input: { order: stageId }, idempotent: true }),
+  t({ name: 'reset_stage', title: 'Reset a stage name', description: 'Put a stage back to its default name, description and colour. The custom name, description and colour are lost.', method: 'DELETE', path: '/stages/{order}', scope: 'admin', input: { order: stageId }, destructive: true, idempotent: true }),
   t({ name: 'list_dispositions', title: 'Dispositions', description: 'Disposition values items can be given (e.g. Restored, Total loss). Pass include_inactive to see retired ones.', method: 'GET', path: '/dispositions', scope: 'read', input: { include_inactive: z.boolean().optional() }, query: ['include_inactive'], readOnly: true }),
   t({ name: 'create_disposition', title: 'Add a disposition', description: 'Add a disposition value.', method: 'POST', path: '/dispositions', scope: 'admin', input: {
     name: z.string().min(1), is_positive: z.boolean().optional().describe('Counts as a good outcome (default true)'), display_order: z.number().int().optional(),
@@ -116,7 +121,7 @@ export const TOOLS: ToolDef[] = [
     serial_prefix: z.string().optional(), serial_next_number: z.number().int().optional(), serial_padding: z.number().int().optional(),
   }, idempotent: true }),
   t({ name: 'delete_job', title: 'Delete a job', description: 'Delete a job. Refused while it still has items; deactivate with update_job instead to hide it.', method: 'DELETE', path: '/jobs/{id}', scope: 'write', input: { id: uuid('Job id') }, destructive: true }),
-  t({ name: 'apply_job_template', title: 'Apply a template to a job', description: 'Copy a template\'s areas, positions, team and questions into an existing job.', method: 'POST', path: '/jobs/{id}/apply-template', scope: 'write', input: { id: uuid('Job id'), template_id: uuid('Template id') } }),
+  t({ name: 'apply_job_template', title: 'Apply a template to a job', description: 'Copy a template\'s areas, positions, team and questions into an existing job. Call with dry_run: true first to see what it would add.', method: 'POST', path: '/jobs/{id}/apply-template', scope: 'write', input: { id: uuid('Job id'), template_id: uuid('Template id'), dry_run: dryRun } }),
   t({ name: 'export_job_csv', title: 'Export a job as CSV', description: 'CSV of every item in the job with current answers, same columns as the app export. A question answered at more than one stage gets one column per stage, headed "Question (Stage)". Returns the CSV text.', method: 'GET', path: '/jobs/{id}/export', scope: 'read', input: { id: uuid('Job id') }, text: true, readOnly: true }),
   t({ name: 'storage_days_report', title: 'Storage days for a job', description: 'How long each item sat at the chosen locations of a job (default: every location), clipped to a billing window. Per item: days (exact) and billable_days (whole days rounded to the nearest, at least 1 per stay); plus job totals. Open stays count to now. The backing for a storage invoice.', method: 'GET', path: '/jobs/{id}/storage-days', scope: 'read', input: {
     id: uuid('Job id'), location_ids: z.string().optional().describe('Comma-separated location ids; omit for all'),
@@ -214,32 +219,37 @@ export const TOOLS: ToolDef[] = [
     assigned_to: z.string().uuid().nullable().optional(), disposition: z.string().nullable().optional(), status: z.string().optional(),
     make: z.string().optional(), media_type: z.string().optional(), capacity: z.string().optional(), lot_quantity: z.number().int().optional(),
   }, idempotent: true }),
-  t({ name: 'delete_item', title: 'Delete an item', description: 'Delete an item and its photos. Owner or admin only. Cannot be undone.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id') }, destructive: true }),
+  t({ name: 'delete_item', title: 'Remove an item', description: 'Remove an item (owner or admin). It is hidden from lists and exports, its history is kept, and it can be restored for 30 days. Refused while it has items inside.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
+  t({ name: 'restore_item', title: 'Restore a removed item', description: 'Bring back an item removed in the last 30 days, with its history and photos.', method: 'POST', path: '/items/{id}/restore', scope: 'write', input: { id: uuid('Item id') }, idempotent: true }),
+  t({ name: 'get_item_events', title: 'Item events', description: 'Everything recorded for an item, oldest first: stage and location moves, answers, photos, removals and restores, with who and when.', method: 'GET', path: '/items/{id}/events', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),
   t({ name: 'move_item', title: 'Move to a location', description: 'Move an item to another location in the same job, logging who, when, notes and an optional photo. Name the location by id or by the code on its label. Refused while a required location-bound question is unanswered.', method: 'POST', path: '/items/{id}/move', scope: 'write', input: {
     id: uuid('Item id'), location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
     notes: z.string().optional(), photo_id: uuid('Existing photo of this item').optional(),
     destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
   } }),
-  t({ name: 'move_items', title: 'Move many items at once', description: 'Move several items to one location in one transaction (a dolly or a truck load). Items already there, in another job or blocked by a required question come back in `skipped` with a reason; the rest move. A container moves with everything inside it (contents scanned alongside it are skipped as with_container). Give item_ids, or serials with job_id.', method: 'POST', path: '/items/move', scope: 'write', input: {
+  t({ name: 'move_items', title: 'Move many items at once', description: 'Move several items to one location in one transaction (a dolly or a truck load). Items already there, in another job or blocked by a required question come back in `skipped` with a reason; the rest move. A container moves with everything inside it (contents scanned alongside it are skipped as with_container). Give item_ids, or serials with job_id.' + BULK_RULE, method: 'POST', path: '/items/move', scope: 'write', input: {
     item_ids: z.array(z.string().uuid()).min(1).max(500).optional(), serials: z.array(z.string().min(1)).min(1).max(500).optional(), job_id: uuid('Job (required with serials)').optional(),
     location_id: uuid('Destination location').optional(), location_code: z.string().optional().describe('Code on the location label, with or without the ISL- prefix'),
     notes: z.string().optional(), destination: z.string().max(120).optional().describe('"Delivered to", for locations that ask on arrival'),
+    dry_run: dryRun,
   } }),
   t({ name: 'get_item_contents', title: 'What is inside a container', description: 'Items directly inside this item. Any item can be a container (a box, a pallet, a truck); each row has its own child_count for nesting. Moving a container moves its contents.', method: 'GET', path: '/items/{id}/contents', scope: 'read', input: { id: uuid('Container item id') }, readOnly: true }),
   t({ name: 'set_item_container', title: 'Put in / take out of a container', description: 'Put an item into a container (another item of the same job, by id or by the serial on its label) or take it out with container_id = null. Going in moves the item to wherever the container is and logs the move. Same job only, no cycles.', method: 'PUT', path: '/items/{id}/container', scope: 'write', input: {
     id: uuid('Item id'), container_id: z.string().uuid().nullable().optional().describe('Container item id; null takes the item out'), container_serial: z.string().optional().describe('Serial on the container label'),
     notes: z.string().optional().describe('On the move history row; default "Packed into <serial>"'),
   }, idempotent: true }),
-  t({ name: 'pack_items', title: 'Pack many items into a container', description: 'Pack several items into one container in one transaction. Each one moves to where the container is. Items in another job, already inside, or that would nest a container inside its own contents come back in `skipped` with a reason.', method: 'POST', path: '/items/{id}/contents', scope: 'write', input: {
+  t({ name: 'pack_items', title: 'Pack many items into a container', description: 'Pack several items into one container in one transaction. Each one moves to where the container is. Items in another job, already inside, or that would nest a container inside its own contents come back in `skipped` with a reason.' + BULK_RULE, method: 'POST', path: '/items/{id}/contents', scope: 'write', input: {
     id: uuid('Container item id'), item_ids: z.array(z.string().uuid()).min(1).max(500).optional(), serials: z.array(z.string().min(1)).min(1).max(500).optional(), notes: z.string().optional(),
+    dry_run: dryRun,
   } }),
   t({ name: 'set_item_disposition', title: 'Set disposition', description: 'Record or change an item\'s disposition (must be an active disposition value; null clears it).', method: 'POST', path: '/items/{id}/disposition', scope: 'write', input: { id: uuid('Item id'), disposition: z.string().nullable() }, idempotent: true }),
   t({ name: 'get_item_history', title: 'Item history', description: 'Stage transitions and location moves for an item, oldest first, with who and when. recorded_at is when it happened on the device; received_at is when the server got it, later when the phone worked offline.', method: 'GET', path: '/items/{id}/history', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'get_item_location_time', title: 'Time in location', description: 'How long the item has been where it is now, and total days at every location it has ever been (from the move history), with each stay listed.', method: 'GET', path: '/items/{id}/location-time', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'get_item_questions', title: 'Open questions for an item', description: 'Questions that apply to the item right now (its stage and location) with current answers and a pending flag. all=true lists every question in the job.', method: 'GET', path: '/items/{id}/questions', scope: 'read', input: { id: uuid('Item id'), all: z.boolean().optional() }, query: ['all'], readOnly: true }),
-  t({ name: 'answer_item_questions', title: 'Answer questions', description: 'Answer one or more questions for an item. A changed answer supersedes the previous one (history is kept). Use "N/A" where the question allows it. A signature question takes { image_id, signer, signed_at } where image_id is an image uploaded with kind = signature.', method: 'PUT', path: '/items/{id}/answers', scope: 'write', input: {
+  t({ name: 'answer_item_questions', title: 'Answer questions', description: 'Answer one or more questions for an item. A changed answer supersedes the previous one (history is kept). Use "N/A" where the question allows it. A signature question takes { image_id, signer, signed_at } where image_id is an image uploaded with kind = signature. When you are answering the same questions across more than 20 items, dry-run the first call (dry_run: true) and confirm the answers with the user before writing.', method: 'PUT', path: '/items/{id}/answers', scope: 'write', input: {
     id: uuid('Item id'), answers: z.array(z.object({ question_id: z.string().uuid(), value: answerValue })).min(1),
+    dry_run: dryRun,
   }, idempotent: true }),
   t({ name: 'list_item_photos', title: 'Item photos', description: 'Photos of an item with signed URLs valid for one hour. Filter by stage or question_id.', method: 'GET', path: '/items/{id}/photos', scope: 'read', input: { id: uuid('Item id'), stage: stageId.optional(), question_id: uuid('Photo-type question').optional(), kind: z.enum(['photo', 'signature']).optional() }, query: ['stage', 'question_id', 'kind'], readOnly: true }),
   t({ name: 'upload_item_photo', title: 'Upload a photo', description: 'Upload a JPEG, PNG or WebP (≤10 MB) for an item as a data URI or raw base64. Defaults to the item\'s current stage.', method: 'POST', path: '/items/{id}/photos', scope: 'write', input: {
@@ -247,7 +257,8 @@ export const TOOLS: ToolDef[] = [
     kind: z.enum(['photo', 'signature']).optional().describe('signature: the drawn signature (PNG) for a signature-type question; answer it afterwards with { image_id, signer, signed_at }'),
   } }),
   t({ name: 'get_photo', title: 'Photo detail', description: 'One photo with a fresh signed URL.', method: 'GET', path: '/photos/{id}', scope: 'read', input: { id: uuid('Photo id') }, readOnly: true }),
-  t({ name: 'delete_photo', title: 'Delete a photo', description: 'Delete a photo and its file.', method: 'DELETE', path: '/photos/{id}', scope: 'write', input: { id: uuid('Photo id') }, destructive: true }),
+  t({ name: 'delete_photo', title: 'Remove a photo', description: 'Remove a photo (owner or admin). The file is kept for 30 days and can be restored.', method: 'DELETE', path: '/photos/{id}', scope: 'write', input: { id: uuid('Photo id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
+  t({ name: 'restore_photo', title: 'Restore a removed photo', description: 'Bring back a photo removed in the last 30 days.', method: 'POST', path: '/photos/{id}/restore', scope: 'write', input: { id: uuid('Photo id') }, idempotent: true }),
 ];
 
 /** Pure: split validated input into path, query and body parts for a tool. */
