@@ -9,10 +9,11 @@ so the same permissions and workflow gates apply as in the app.
 
 - **Hosted endpoint:** `https://mcp.itemstage.com/mcp` (streamable HTTP)
 - **Auth:** `Authorization: Bearer isk_live_…`. Create a key in the ItemStage
-  app under **Settings → API keys** (owner or admin). The key acts as the person
-  who created it.
+  app under **Settings → API keys** (owner or admin). A user key acts as the
+  person who created it; a service key acts as the workspace and keeps working
+  when that person leaves.
 - **Plans:** included on every ItemStage plan.
-- **Tools:** 65, one per API operation. Names are plain verbs: `list_jobs`,
+- **Tools:** 96, one per API operation. Names are plain verbs: `list_jobs`,
   `create_item`, `move_item`, `advance_item`, `answer_item_questions`,
   `upload_item_photo`, `export_job_csv`, …
 
@@ -67,6 +68,9 @@ hosted endpoint and send the key as `Authorization: Bearer …`.
   in the app (Settings, API keys). The API then refuses deletes that come
   through this server with `assistant_delete_disabled`; the server marks its
   calls with `x-itemstage-client: mcp`.
+- **Safe retries.** Every write carries a fresh `Idempotency-Key`; if the
+  connection drops before the API answers, the server retries once with the
+  same key, so the change cannot be applied twice.
 - **Daily write cap.** The API allows 2,000 writes per key per UTC day by
   default (`daily_mutation_cap` after that); reads keep working.
 

@@ -5,7 +5,7 @@ import { annotationsFor, INSTRUCTIONS, dryRunConfirmed } from '../src/server.js'
 import { ApiClient, CLIENT_HEADER } from '../src/client.js';
 import { docsHtml } from '../src/docs.js';
 
-const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions'];
+const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions', 'update_pack_back'];
 
 describe('tool annotations (plan 2.18)', () => {
   it('every tool gets all four hints and openWorldHint is always false', () => {
@@ -42,7 +42,7 @@ describe('tool annotations (plan 2.18)', () => {
 });
 
 describe('dry runs (plan 2.18)', () => {
-  it('the four bulk tools take dry_run and send it in the body', () => {
+  it('the bulk tools and pack-back scheduling take dry_run and send it in the body', () => {
     for (const name of DRY_RUN_TOOLS) {
       const t = TOOLS.find(x => x.name === name)!;
       expect(t.input, name).toHaveProperty('dry_run');

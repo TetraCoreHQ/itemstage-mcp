@@ -64,6 +64,12 @@ export function docsHtml(apiBase: string, mcpUrl: string): string {
 <a href="#ep-jobs" class="sub">Jobs, locations, team, questions</a>
 <a href="#ep-templates" class="sub">Templates</a>
 <a href="#ep-items" class="sub">Items, moves, answers, photos</a>
+<a href="#ep-webhooks" class="sub">Webhooks</a>
+<a href="#webhooks">Webhooks</a>
+<a href="#wh-verify" class="sub">Verifying signatures</a>
+<a href="#service-keys">Service keys</a>
+<a href="#idempotency">Idempotency-Key</a>
+<a href="#custody">Chain-of-custody reports</a>
 <a href="#mcp">MCP server for AI assistants</a>
 <a href="#notes">Notes for integrators</a>
 <a href="#limits">Rate limits and caps</a>
@@ -100,6 +106,7 @@ export function docsHtml(apiBase: string, mcpUrl: string): string {
 </tbody></table>
 <p><code>admin</code> includes <code>write</code>, which includes <code>read</code>. The workspace role still applies underneath: an admin-scoped key held by a member cannot do owner-only things.</p>
 <p>Revoke a key any time in the app or with <code>DELETE /api-keys/{id}</code>. Revocation is immediate.</p>
+<p>A key for a server or an integration that should not depend on one person can be a <a href="#service-keys">service key</a> instead.</p>
 
 <h2 id="conventions">Conventions</h2>
 <ul>
@@ -120,6 +127,8 @@ export function docsHtml(apiBase: string, mcpUrl: string): string {
 <tr><td>403</td><td><code>assistant_delete_disabled</code></td><td>A delete sent through the MCP server in a workspace where assistants may not delete.</td></tr>
 <tr><td>404</td><td><code>not_found</code></td><td>No such record in this workspace.</td></tr>
 <tr><td>409</td><td><code>conflict</code></td><td>Duplicate, for example the same serial and model already in the job.</td></tr>
+<tr><td>409</td><td><code>idempotency_key_reused</code></td><td>The <code>Idempotency-Key</code> was already used for a different request.</td></tr>
+<tr><td>409</td><td><code>idempotency_in_progress</code></td><td>A request with the same <code>Idempotency-Key</code> is still running. Retry in a moment.</td></tr>
 <tr><td>422</td><td><code>workflow_gate</code></td><td>A workflow rule refused the move. The message is the one technicians see in the app.</td></tr>
 <tr><td>422</td><td><code>unprocessable</code></td><td>Validation: unknown disposition, option not in the list, bad image.</td></tr>
 <tr><td>429</td><td><code>rate_limited</code></td><td>Too many requests this minute from the key or the workspace. See <a href="#limits">Rate limits</a>.</td></tr>
@@ -175,7 +184,8 @@ ${table(
   row('DELETE', '/dispositions/{id}', 'admin', 'Delete') +
   row('GET', '/users', 'read', 'Members and roles') +
   row('GET', '/api-keys', 'admin', 'List keys (never the secrets)') +
-  row('POST', '/api-keys', 'admin', 'Create a key; the secret is in the response once') +
+  row('POST', '/api-keys', 'admin', 'Create a key; the secret is in the response once. <code>principal_type: "service"</code> makes a service key') +
+  row('POST', '/api-keys/{id}/convert-to-service', 'admin', 'Turn a user key into a service key; it keeps its secret') +
   row('DELETE', '/api-keys/{id}', 'admin', 'Revoke'),
 )}
 
@@ -187,7 +197,7 @@ ${table(
   row('PATCH', '/jobs/{id}', 'write', 'Name, description, loss type, active flag, serial settings') +
   row('DELETE', '/jobs/{id}', 'write', 'Delete (refused while it has items)') +
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
-  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several') +
+  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several. <code>?format=html</code> or <code>?format=pdf</code> for the chain-of-custody report') +
   row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
   row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
@@ -249,11 +259,138 @@ ${table(
   row('DELETE', '/photos/{id}', 'write', 'Remove a photo (kept 30 days; <code>?reason=</code>)') +
   row('POST', '/photos/{id}/restore', 'write', 'Restore a photo removed in the last 30 days') +
   row('POST', '/items/{id}/restore', 'write', 'Restore an item removed in the last 30 days') +
-  row('GET', '/items/{id}/events', 'read', 'Everything recorded for an item, oldest first'),
+  row('GET', '/items/{id}/events', 'read', 'Everything recorded for an item, oldest first') +
+  row('GET / POST', '/jobs/{id}/shares', 'read / write', 'Share links of a job; create a read-only link (the url is in the response once)') +
+  row('DELETE', '/jobs/{id}/shares/{share_id}', 'write', 'Revoke a share link (owner or admin)') +
+  row('GET', '/jobs/{id}/events', 'read', 'Job-level journal: share links, signed and voided documents, pack-back') +
+  row('GET', '/jobs/{id}/documents', 'read', 'Signed job documents; ?include_void=true adds voided ones') +
+  row('GET / PATCH', '/jobs/{id}/pack-back', 'read / write', 'Pack-back schedule and pick list; set the schedule') +
+  row('GET', '/jobs/{id}/removed', 'read', 'Items and photos removed from a job, and until when they can be restored (owner or admin)') +
+  row('GET', '/items/{id}/custody.html', 'read', 'The item\'s chain-of-custody report as print-ready HTML') +
+  row('GET', '/items/{id}/custody.pdf', 'read', 'The same report as a PDF'),
 )}
 
+<h3 id="ep-webhooks">Webhooks</h3>
+${table(
+  row('GET', '/webhooks/events', 'read', 'The event types a webhook can subscribe to') +
+  row('GET', '/webhooks', 'admin', 'List webhooks (never the secrets)') +
+  row('POST', '/webhooks', 'admin', '<code>{ url, events, description? }</code>; the signing secret is in the response once') +
+  row('GET', '/webhooks/{id}', 'admin', 'One webhook') +
+  row('PATCH', '/webhooks/{id}', 'admin', '<code>url</code>, <code>events</code>, <code>active</code>, <code>description</code>') +
+  row('DELETE', '/webhooks/{id}', 'admin', 'Delete the webhook and its delivery log') +
+  row('POST', '/webhooks/{id}/rotate-secret', 'admin', 'New signing secret, shown once; the old one stops at once') +
+  row('POST', '/webhooks/{id}/test', 'admin', 'Queue a <code>webhook.test</code> event') +
+  row('GET', '/webhooks/{id}/deliveries', 'admin', 'Recent deliveries: state, attempts, last status and error (<code>?state=</code>, paging)') +
+  row('POST', '/webhook-deliveries/{id}/redeliver', 'admin', 'Send a delivery again with the same event id and payload'),
+)}
+
+<h2 id="webhooks">Webhooks</h2>
+<p>A webhook sends an HTTPS <code>POST</code> to your URL when something happens in the workspace, so you do not have to poll. Owners and admins manage them in the app under <strong>Settings → Integrations</strong> or with the endpoints above. Webhooks are available on the Operator plan and above.</p>
+<table><thead><tr><th>Event</th><th>Sent when</th></tr></thead><tbody>
+<tr><td><code>item.created</code></td><td>An item is created</td></tr>
+<tr><td><code>item.moved</code></td><td>An item changes stage</td></tr>
+<tr><td><code>item.located</code></td><td>An item moves to another location</td></tr>
+<tr><td><code>item.completed</code></td><td>An item reaches the final stage</td></tr>
+<tr><td><code>item.removed</code></td><td>An item is removed</td></tr>
+<tr><td><code>item.restored</code></td><td>A removed item is restored</td></tr>
+<tr><td><code>photo.added</code></td><td>A photo is added to an item</td></tr>
+<tr><td><code>signature.captured</code></td><td>A signature question is answered</td></tr>
+<tr><td><code>job.created</code></td><td>A job is created</td></tr>
+<tr><td><code>job.closed</code></td><td>A job is made inactive</td></tr>
+<tr><td><code>job.document_signed</code></td><td>A job document (authorization, release) is signed; <code>data.document</code> has its id, kind, title, signer and hashes</td></tr>
+<tr><td><code>job.packback_completed</code></td><td>Pack-back of a job is completed; <code>data.packback</code> has the release id and delivered counts</td></tr>
+</tbody></table>
+<p><code>webhook.test</code> is sent only by "Send test event" and cannot be subscribed to.</p>
+<h3>What arrives</h3>
+<pre><code>POST /your/endpoint
+Content-Type: application/json
+User-Agent: ItemStage-Webhooks/1
+ItemStage-Event: item.moved
+ItemStage-Delivery: 7c0e…
+ItemStage-Event-Id: 3f9a…
+ItemStage-Signature: t=1765843200,v1=5d41…
+
+{
+  "id": "3f9a…",
+  "type": "item.moved",
+  "created_at": "2026-12-15T14:03:11.204Z",
+  "workspace_id": "80e0…",
+  "sequence": 48211,
+  "data": {
+    "item": { "id": "…", "serial_number": "SM-0042", "model_number": "Sofa", "job_id": "…", "current_stage": 3, "location_id": "…", "disposition": null, "status": "In Progress", "deleted_at": null },
+    "changes": { "before": { "current_stage": 2 }, "after": { "current_stage": 3 } },
+    "actor": { "kind": "user", "user_id": "…", "api_key_id": null }
+  }
+}</code></pre>
+<p><code>data.item</code> and <code>data.changes</code> come with the item events. <code>photo.added</code> adds <code>data.photo</code> (<code>id</code>, <code>kind</code>, <code>stage_id</code>, <code>captured_at</code>, <code>sha256</code>), <code>signature.captured</code> adds <code>data.answer</code> (<code>answer_id</code>, <code>question_id</code>, <code>question</code>, <code>stage_id</code>), and the job events carry <code>data.job</code> (<code>id</code>, <code>name</code>, <code>description</code>, <code>is_active</code>, <code>created_at</code>). <code>actor.kind</code> is <code>user</code>, <code>api_key</code>, <code>mcp</code> or <code>system</code>.</p>
+<ul>
+<li><strong>Answer with any 2xx</strong> within 10 seconds. Anything else, a timeout or a refused address counts as a failed attempt. Do the real work after you answer.</li>
+<li><strong>Retries.</strong> Up to 8 attempts in total, waiting 1 minute, 5 minutes, 30 minutes, 1 hour, 2 hours, 4 hours and 8 hours between them (about 16 hours). After that the delivery is marked <code>failed</code>; you can send it again from the app or with <code>POST /webhook-deliveries/{id}/redeliver</code>.</li>
+<li><strong>Switched off after 3 days of failures.</strong> A webhook that has failed for 3 days in a row without one success is turned off and shows why. Turn it back on once the endpoint works.</li>
+<li><strong>Duplicates and order.</strong> A delivery can arrive more than once, and a retry can arrive after later events. De-duplicate on <code>id</code> (the event id, also in <code>ItemStage-Event-Id</code>) and order item events by <code>sequence</code>.</li>
+<li><strong>Addresses.</strong> The URL must be <code>https</code> on port 443. Hostnames that resolve to private, loopback, link-local or other reserved addresses are refused, and redirects are not followed. Bodies are at most 256 KB.</li>
+</ul>
+<h3 id="wh-verify">Verifying signatures</h3>
+<p><code>ItemStage-Signature</code> is <code>t=&lt;unix seconds&gt;,v1=&lt;hex&gt;</code>, where <code>v1</code> is HMAC-SHA256 with the webhook's secret over the string <code>&lt;t&gt;.&lt;raw body&gt;</code>. Check it against the raw bytes you received, before any JSON parsing, compare in constant time, and refuse timestamps more than 5 minutes away from your clock.</p>
+<p><strong>Node</strong></p>
+<pre><code>import crypto from 'node:crypto';
+
+// rawBody: the request body exactly as received (string or Buffer)
+export function verifyItemStage(rawBody, header, secret, toleranceSeconds = 300) {
+  const parts = Object.fromEntries(header.split(',').map(p =&gt; p.split('=', 2)));
+  const t = Number(parts.t);
+  if (!Number.isInteger(t) || Math.abs(Date.now() / 1000 - t) &gt; toleranceSeconds) return false;
+  const expected = crypto.createHmac('sha256', secret).update(parts.t + '.' + rawBody).digest();
+  const given = Buffer.from(parts.v1 ?? '', 'hex');
+  return given.length === expected.length &amp;&amp; crypto.timingSafeEqual(given, expected);
+}</code></pre>
+<p><strong>Python</strong></p>
+<pre><code>import hashlib, hmac, time
+
+def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int = 300) -&gt; bool:
+    parts = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+    try:
+        t = int(parts["t"])
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - t) &gt; tolerance:
+        return False
+    expected = hmac.new(secret.encode(), parts["t"].encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts.get("v1", ""))</code></pre>
+<p>Rotating the secret (<code>POST /webhooks/{id}/rotate-secret</code>) takes effect at once, so update your receiver straight after.</p>
+
+<h2 id="service-keys">Service keys</h2>
+<p>A normal key acts as the person who created it and stops working if that person leaves the workspace. A <strong>service key</strong> acts as the workspace itself. Use one for servers and integrations.</p>
+<ul>
+<li>Create one in the app (Settings → API keys) or with <code>POST /api-keys</code> and <code>"principal_type": "service"</code>. Owners and admins can create them; only the owner can give one the <code>admin</code> scope.</li>
+<li>A service key with the <code>admin</code> scope works with admin rights; one with <code>read</code> or <code>write</code> works as a member who can see every job. It can never do owner-only things and can never sign in to the app.</li>
+<li>History and the item journal show its changes as <code>actor_kind: "api_key"</code> with the key's name.</li>
+<li>To keep a user key working after its creator leaves, an owner or admin can convert it with <strong>Convert to service key</strong> or <code>POST /api-keys/{id}/convert-to-service</code>. It keeps its secret and id.</li>
+</ul>
+<p>Every request, whichever kind of key sends it, is bound to the key's workspace: it cannot read or change another workspace, even when the person behind the key belongs to several.</p>
+
+<h2 id="idempotency">Idempotency-Key</h2>
+<p>Send an <code>Idempotency-Key</code> header (1 to 255 printable ASCII characters, a UUID works well) on any <code>POST</code>, <code>PUT</code>, <code>PATCH</code> or <code>DELETE</code> so a retry after a timeout or a dropped connection cannot apply the change twice.</p>
+<ul>
+<li>A successful response is stored for 24 hours per key. The same key with the same method, path and body gets that response again, with <code>Idempotent-Replayed: true</code>.</li>
+<li>The same key with a different request gets <code>409 idempotency_key_reused</code>. While the first request is still running, a second one gets <code>409 idempotency_in_progress</code>.</li>
+<li>Errors are not stored: retrying after a 4xx or 5xx runs the request again.</li>
+</ul>
+<pre><code>curl -X POST $API/items -H "$H" -H "$J" \\
+  -H "Idempotency-Key: 6b1f0c2e-5d1a-4c55-9a43-0f7d1e2a9b10" \\
+  -d '{"job_id":"…","model_number":"Sofa"}'</code></pre>
+<p>The MCP server sends a fresh key with every write and, if the connection drops before an answer, retries once with the same key.</p>
+
+<h2 id="custody">Chain-of-custody reports</h2>
+<p>The report the app prints, from the API: stage and location history with who and when, answers and signatures, photo fingerprints, changes, removed items and the journal fingerprint.</p>
+<ul>
+<li><code>GET /items/{id}/custody.html</code> and <code>GET /items/{id}/custody.pdf</code>: one item.</li>
+<li><code>GET /jobs/{id}/export?format=html</code> or <code>?format=pdf</code>: a whole job, up to 50 items. Without <code>format</code> the export is the CSV, as before.</li>
+<li>The HTML is ready to print. If the PDF renderer is not available the PDF routes answer <code>501 pdf_unavailable</code>; the HTML routes still work.</li>
+</ul>
+
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 69 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 96 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
@@ -286,7 +423,7 @@ ${table(
 <li><strong>Serial numbers.</strong> Omit <code>serial_number</code> on create to take the next number from the job's prefix and padding, the way the app does.</li>
 <li><strong>Rate limits.</strong> See <a href="#limits">Rate limits and caps</a>. Batch where the API allows it: <code>/answers</code> and <code>/items/move</code> take many at once.</li>
 <li><strong>Timeouts and body size.</strong> A request to the API is given 30 seconds; after that you get <code>504 upstream_timeout</code>. Request bodies over 10 MB are refused with <code>413</code>.</li>
-<li><strong>Idempotency.</strong> Creates are not idempotent. If a request times out, list before you retry.</li>
+<li><strong>Idempotency.</strong> Creates are not idempotent on their own. Send an <a href="#idempotency"><code>Idempotency-Key</code></a> and a retry is safe; without one, list before you retry.</li>
 </ul>
 
 <h2 id="limits">Rate limits and caps</h2>
@@ -311,10 +448,11 @@ ${table(
 <p><strong>Additive changes</strong> ship without notice: new endpoints, optional parameters, response fields, headers, and new values in open-ended fields such as a skipped item's <code>reason</code>. Ignore fields you do not know.</p>
 <p><strong>Deprecated routes</strong> answer with a <code>Deprecation</code> header (<a href="https://www.rfc-editor.org/rfc/rfc9745">RFC 9745</a>), a <code>Sunset</code> header with the date after which they may stop working (<a href="https://www.rfc-editor.org/rfc/rfc8594">RFC 8594</a>), and a <code>Link</code> to this section with <code>rel="deprecation"</code>. Nothing is deprecated today.</p>
 <p><strong>A new major version</strong> (<code>/v2</code>) is only for a redesign that cannot be made additively, and v1 keeps running alongside it for at least the notice period. Every change, additive ones included, is listed by date in the <a href="#changelog">changelog</a> below.</p>
-<p>Compliance and ITAD endpoints (sanitisation events, sampling, certificates, downstream vendors), user invites and PDF exports are planned for v1.1.</p>
+<p>Compliance and ITAD endpoints (sanitisation events, sampling, certificates, downstream vendors), and user invites are planned for v1.1.</p>
 
 <h3 id="changelog">Changelog</h3>
 <ul>
+<li><strong>2026-12-15.</strong> Added: <a href="#webhooks">webhooks</a> (<code>/webhooks</code>, signed deliveries with retries); <a href="#service-keys">service keys</a> (<code>principal_type</code> on <code>POST /api-keys</code>, <code>POST /api-keys/{id}/convert-to-service</code>); the <a href="#idempotency"><code>Idempotency-Key</code></a> header; chain-of-custody reports as HTML and PDF (<code>/items/{id}/custody.html</code>, <code>/items/{id}/custody.pdf</code>, <code>format</code> on <code>GET /jobs/{id}/export</code>). Every request is now bound to its key's workspace.</li>
 <li><strong>2026-12-15.</strong> Added: a workspace limit of 300 requests per minute across all keys; a daily cap of 2,000 writes per key (<code>429 daily_mutation_cap</code>); <code>dry_run</code> on <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code>; the <code>assistants_may_not_delete</code> setting (<code>403 assistant_delete_disabled</code>); this versioning policy. No breaking changes.</li>
 </ul>
 <p>Questions or a bug: <a href="mailto:support@itemstage.com">support@itemstage.com</a>. Include the <code>x-request-id</code>.</p>

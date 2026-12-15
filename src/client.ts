@@ -17,6 +17,14 @@ export class ApiError extends Error {
 export const CLIENT_HEADER = 'x-itemstage-client';
 export const CLIENT_NAME = 'mcp';
 
+/**
+ * Sent on every write. The API stores the answer to a write for 24 hours per
+ * key, so the one automatic retry below (after a dropped connection) can never
+ * apply a change twice: the API replays the first answer instead.
+ */
+export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 /** How long one upstream call (headers and body) may take before it is abandoned. */
 export const UPSTREAM_TIMEOUT_MS = 30_000;
 
@@ -62,10 +70,12 @@ export class ApiClient {
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.opts.apiKey}`,
-      accept: text ? 'text/csv, application/json' : 'application/json',
+      accept: text ? 'text/csv, text/html, application/json' : 'application/json',
       'user-agent': this.opts.userAgent ?? 'itemstage-mcp',
       [CLIENT_HEADER]: CLIENT_NAME,
     };
+    const isWrite = WRITE_METHODS.has(method.toUpperCase());
+    if (isWrite) headers[IDEMPOTENCY_HEADER] = `mcp-${crypto.randomUUID()}`;
     // The signal covers the whole exchange, body included, so a stalled stream cannot hang the tool call.
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.timeoutMs) };
     if (body !== undefined) {
@@ -75,7 +85,15 @@ export class ApiClient {
     let res: Response;
     let raw: string;
     try {
-      res = await this.fetchFn(url.toString(), init);
+      try {
+        res = await this.fetchFn(url.toString(), init);
+      } catch (e) {
+        // A connection that failed before any answer: try once more with the
+        // same Idempotency-Key (reads are safe to repeat anyway). A timeout
+        // is not retried: the request may still be running.
+        if (isAbortError(e)) throw e;
+        res = await this.fetchFn(url.toString(), { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+      }
       if (res.status === 204) return { ok: true };
       raw = await res.text();
     } catch (e) {
