@@ -79,6 +79,27 @@ describe('dry-run confirmation', () => {
   });
 });
 
+describe('soft delete and restore tools', () => {
+  it('delete_item and delete_photo send reason on the query string', () => {
+    for (const name of ['delete_item', 'delete_photo']) {
+      const t = TOOLS.find(x => x.name === name)!;
+      const r = buildRequest(t, { id: 'x', reason: 'duplicate' });
+      expect(r.query, name).toEqual({ reason: 'duplicate' });
+      expect(r.body, name).toBeUndefined();
+    }
+  });
+  it('restore tools are idempotent writes; get_item_events is read-only', () => {
+    for (const name of ['restore_item', 'restore_photo']) {
+      const t = TOOLS.find(x => x.name === name)!;
+      expect([t.method, t.scope], name).toEqual(['POST', 'write']);
+      expect(annotationsFor(t), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    }
+    const ev = TOOLS.find(x => x.name === 'get_item_events')!;
+    expect([ev.method, ev.path]).toEqual(['GET', '/items/{id}/events']);
+    expect(annotationsFor(ev).readOnlyHint).toBe(true);
+  });
+});
+
 describe('client identification', () => {
   it('marks every API call as coming from the MCP server', async () => {
     let seen: Record<string, string> | undefined;

@@ -246,7 +246,10 @@ ${table(
   row('GET', '/items/{id}/photos', 'read', 'Signed URLs valid one hour (<code>?stage</code>, <code>?question_id</code>)') +
   row('POST', '/items/{id}/photos', 'write', 'Upload <code>{ image_base64, stage_id?, question_id?, captured_at? }</code>') +
   row('GET', '/photos/{id}', 'read', 'One photo with a fresh signed URL') +
-  row('DELETE', '/photos/{id}', 'write', 'Delete a photo and its file'),
+  row('DELETE', '/photos/{id}', 'write', 'Remove a photo (kept 30 days; <code>?reason=</code>)') +
+  row('POST', '/photos/{id}/restore', 'write', 'Restore a photo removed in the last 30 days') +
+  row('POST', '/items/{id}/restore', 'write', 'Restore an item removed in the last 30 days') +
+  row('GET', '/items/{id}/events', 'read', 'Everything recorded for an item, oldest first'),
 )}
 
 <h2 id="mcp">MCP server for AI assistants</h2>
