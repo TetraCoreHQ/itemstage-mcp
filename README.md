@@ -13,9 +13,14 @@ so the same permissions and workflow gates apply as in the app.
   person who created it; a service key acts as the workspace and keeps working
   when that person leaves.
 - **Plans:** included on every ItemStage plan.
-- **Tools:** 112, one per API operation. Names are plain verbs: `list_jobs`,
+- **Tools:** 119, one per API operation. Names are plain verbs: `list_jobs`,
   `create_item`, `move_item`, `advance_item`, `answer_item_questions`,
   `upload_item_photo`, `export_job_csv`, …
+- **Multi-site and compliance:** `list_organizations`, `get_organization`,
+  `get_organization_rollup` and `transfer_item` for organisations of
+  facilities on the Multi-site plan (user keys only for the organisation
+  tools); `request_compliance_archive`, `list_compliance_archives` and
+  `get_compliance_archive` for the owner of an R2v3 workspace.
 
 ## Connect
 
@@ -57,10 +62,10 @@ hosted endpoint and send the key as `Authorization: Bearer …`.
 
 - **Tool hints.** Every tool carries MCP annotations: `readOnlyHint` on reads,
   `destructiveHint` on the `delete_*`, `remove_*`, `revoke_*` and `reset_*`
-  tools, `idempotentHint` where repeating a call changes nothing more, and
+  tools and on `transfer_item` (the item leaves the sending facility), `idempotentHint` where repeating a call changes nothing more, and
   `openWorldHint: false` on all of them.
-- **Dry runs.** `move_items`, `pack_items`, `apply_job_template` and
-  `answer_item_questions` take `dry_run: true`: the API runs the request,
+- **Dry runs.** `move_items`, `pack_items`, `apply_job_template`,
+  `answer_item_questions` and `transfer_item` take `dry_run: true`: the API runs the request,
   reports what would change and what would be skipped, and rolls it back.
   Their descriptions and the server instructions tell assistants to dry-run
   any bulk change over 20 items and show the user the result first.

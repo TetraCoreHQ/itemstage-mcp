@@ -6,7 +6,10 @@ import { ApiClient, CLIENT_HEADER } from '../src/client.js';
 import { docsHtml } from '../src/docs.js';
 
 const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions', 'update_pack_back', 'import_items',
-  'create_carrier_program', 'update_carrier_program', 'set_job_carrier_program'];
+  'create_carrier_program', 'update_carrier_program', 'set_job_carrier_program', 'transfer_item'];
+
+/** Non-DELETE tools that still take something away: the transfer removes the item from the sending facility. */
+const DESTRUCTIVE_WRITES = ['transfer_item'];
 
 describe('tool annotations (plan 2.18)', () => {
   it('every tool gets all four hints and openWorldHint is always false', () => {
@@ -26,9 +29,9 @@ describe('tool annotations (plan 2.18)', () => {
     }
   });
 
-  it('every DELETE tool is destructive, and only DELETE tools are', () => {
+  it('every DELETE tool is destructive, and otherwise only the listed removals are', () => {
     for (const t of TOOLS) {
-      expect(annotationsFor(t).destructiveHint, t.name).toBe(t.method === 'DELETE');
+      expect(annotationsFor(t).destructiveHint, t.name).toBe(t.method === 'DELETE' || DESTRUCTIVE_WRITES.includes(t.name));
     }
   });
 
@@ -122,5 +125,60 @@ describe('docs page', () => {
     expect(html).toContain('daily_mutation_cap');
     expect(html).toContain('assistant_delete_disabled');
     expect(html).toContain('dry_run');
+  });
+});
+
+describe('organisation, transfer and compliance archive tools (plans 4.7, 4.8)', () => {
+  const tool = (n: string) => TOOLS.find(t => t.name === n)!;
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const DEST = '22222222-2222-4222-8222-222222222222';
+
+  it('maps each tool to its route and scope', () => {
+    const want: Record<string, [string, string, string]> = {
+      list_organizations: ['GET', '/organizations', 'read'],
+      get_organization: ['GET', '/organizations/{id}', 'read'],
+      get_organization_rollup: ['GET', '/organizations/{id}/rollup', 'read'],
+      transfer_item: ['POST', '/items/{id}/transfer', 'write'],
+      request_compliance_archive: ['POST', '/compliance/archives', 'write'],
+      list_compliance_archives: ['GET', '/compliance/archives', 'read'],
+      get_compliance_archive: ['GET', '/compliance/archives/{id}', 'read'],
+    };
+    for (const [n, [method, path, scope]] of Object.entries(want)) {
+      expect([tool(n).method, tool(n).path, tool(n).scope], n).toEqual([method, path, scope]);
+    }
+  });
+
+  it('the rollup sends its filters on the query string', () => {
+    const t = tool('get_organization_rollup');
+    const parsed = z.object(t.input).parse({ id: ID, facility_id: DEST, from: '2026-10-01', to: '2026-12-01', stuck_hours: 48 });
+    const r = buildRequest(t, parsed);
+    expect(r.path).toBe(`/organizations/${ID}/rollup`);
+    expect(r.query).toEqual({ facility_id: DEST, from: '2026-10-01', to: '2026-12-01', stuck_hours: '48' });
+    expect(r.body).toBeUndefined();
+    expect(z.object(t.input).safeParse({ id: ID, facility_id: 'nope' }).success).toBe(false);
+  });
+
+  it('transfer_item sends destination, location, note and dry_run in the body', () => {
+    const t = tool('transfer_item');
+    const r = buildRequest(t, { id: ID, destination_job_id: DEST, note: 'Moving to the north site', dry_run: true });
+    expect(r.path).toBe(`/items/${ID}/transfer`);
+    expect(r.body).toEqual({ destination_job_id: DEST, note: 'Moving to the north site', dry_run: true });
+    const schema = z.object(t.input);
+    expect(schema.safeParse({ id: ID }).success).toBe(false);
+    expect(schema.safeParse({ id: ID, destination_job_id: DEST, note: 'x'.repeat(1001) }).success).toBe(false);
+    expect(t.description).toMatch(/R2v3/);
+    expect(t.description).toMatch(/Multi-site/);
+    expect(t.description).toMatch(/owner or admin in both/);
+  });
+
+  it('transfer_item is a destructive, non-idempotent write; the archive request is a plain write', () => {
+    expect(annotationsFor(tool('transfer_item'))).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
+    expect(annotationsFor(tool('request_compliance_archive'))).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
+    expect(buildRequest(tool('request_compliance_archive'), {}).body).toEqual({});
+  });
+
+  it('the archive detail mentions the one-hour download link', () => {
+    expect(tool('get_compliance_archive').description).toMatch(/download_url.*one hour/);
+    expect(buildRequest(tool('get_compliance_archive'), { id: ID }).path).toBe(`/compliance/archives/${ID}`);
   });
 });
