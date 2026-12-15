@@ -23,7 +23,9 @@ jobs:
       - run: npm test
       - run: npm run build
 
-      # Advisory only: surfaces new high/critical runtime advisories in the log
-      # without blocking the merge. publish.yml stays the release gate.
+      # Gate: fails on any high or critical advisory in a runtime dependency.
+      # If one cannot be fixed yet, copy scripts/audit-gate.mjs and an
+      # audit-allowlist.json from TetraCoreHQ/itemstage rather than going back
+      # to report-only.
       - name: npm audit (runtime deps, high and above)
-        run: npm audit --omit=dev --audit-level=high || true
+        run: npm audit --omit=dev --audit-level=high

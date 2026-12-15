@@ -1,0 +1,104 @@
+import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import { TOOLS, buildRequest } from '../src/tools.js';
+import { annotationsFor, INSTRUCTIONS, dryRunConfirmed } from '../src/server.js';
+import { ApiClient, CLIENT_HEADER } from '../src/client.js';
+import { docsHtml } from '../src/docs.js';
+
+const DRY_RUN_TOOLS = ['move_items', 'pack_items', 'apply_job_template', 'answer_item_questions'];
+
+describe('tool annotations (plan 2.18)', () => {
+  it('every tool gets all four hints and openWorldHint is always false', () => {
+    for (const t of TOOLS) {
+      const a = annotationsFor(t);
+      expect(a.title, t.name).toBe(t.title);
+      for (const k of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const) {
+        expect(typeof a[k], `${t.name}.${k}`).toBe('boolean');
+      }
+      expect(a.openWorldHint, t.name).toBe(false);
+    }
+  });
+
+  it('reads are read-only, idempotent and never destructive', () => {
+    for (const t of TOOLS.filter(t => t.method === 'GET')) {
+      expect(annotationsFor(t), t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
+    }
+  });
+
+  it('every DELETE tool is destructive, and only DELETE tools are', () => {
+    for (const t of TOOLS) {
+      expect(annotationsFor(t).destructiveHint, t.name).toBe(t.method === 'DELETE');
+    }
+  });
+
+  it('PUT and PATCH tools are idempotent; creates and moves are not', () => {
+    for (const t of TOOLS.filter(t => t.method === 'PUT' || t.method === 'PATCH')) {
+      expect(annotationsFor(t).idempotentHint, t.name).toBe(true);
+    }
+    for (const name of ['create_item', 'create_job', 'move_item', 'move_items', 'advance_item', 'pack_items', 'upload_item_photo']) {
+      expect(annotationsFor(TOOLS.find(t => t.name === name)!).idempotentHint, name).toBe(false);
+    }
+  });
+});
+
+describe('dry runs (plan 2.18)', () => {
+  it('the four bulk tools take dry_run and send it in the body', () => {
+    for (const name of DRY_RUN_TOOLS) {
+      const t = TOOLS.find(x => x.name === name)!;
+      expect(t.input, name).toHaveProperty('dry_run');
+      const parsed = z.object(t.input).partial().safeParse({ dry_run: true });
+      expect(parsed.success, name).toBe(true);
+      const r = buildRequest(t, { id: 'x', dry_run: true });
+      expect(r.body, name).toMatchObject({ dry_run: true });
+      expect(r.query, name).not.toHaveProperty('dry_run');
+    }
+  });
+
+  it('no other tool offers dry_run (the API would refuse it)', () => {
+    for (const t of TOOLS.filter(t => !DRY_RUN_TOOLS.includes(t.name))) {
+      expect(t.input, t.name).not.toHaveProperty('dry_run');
+    }
+  });
+
+  it('bulk tools and the server instructions ask for a dry run over 20 items', () => {
+    for (const name of ['move_items', 'pack_items', 'answer_item_questions']) {
+      expect(TOOLS.find(t => t.name === name)!.description, name).toMatch(/more than 20 items.*dry_run: true|dry_run: true.*more than 20/s);
+    }
+    expect(INSTRUCTIONS).toMatch(/over 20 items/);
+    expect(INSTRUCTIONS).toMatch(/dry_run: true/);
+  });
+});
+
+describe('dry-run confirmation', () => {
+  it('only a dry_run: true answer counts as confirmed', () => {
+    expect(dryRunConfirmed({ dry_run: true, moved_count: 2 })).toBe(true);
+    expect(dryRunConfirmed({ moved_count: 2 })).toBe(false);
+    expect(dryRunConfirmed({ dry_run: 'true' })).toBe(false);
+    expect(dryRunConfirmed(null)).toBe(false);
+    expect(dryRunConfirmed('ok')).toBe(false);
+  });
+});
+
+describe('client identification', () => {
+  it('marks every API call as coming from the MCP server', async () => {
+    let seen: Record<string, string> | undefined;
+    const f = (async (_url: string, init: RequestInit) => { seen = init.headers as Record<string, string>; return new Response('{}'); }) as unknown as typeof fetch;
+    await new ApiClient({ baseUrl: 'https://api.test/v1', apiKey: 'k', fetch: f }).call('DELETE', '/photos/x');
+    expect(CLIENT_HEADER).toBe('x-itemstage-client');
+    expect(seen![CLIENT_HEADER]).toBe('mcp');
+  });
+});
+
+describe('docs page', () => {
+  const html = docsHtml('https://api.itemstage.com/v1', 'https://mcp.itemstage.com/mcp');
+  it('carries the versioning policy, limits and assistant guardrails', () => {
+    expect(html).toContain('id="versioning"');
+    expect(html).toContain('90 days');
+    expect(html).toContain('Sunset');
+    expect(html).toContain('id="changelog"');
+    expect(html).toContain('300 requests per minute');
+    expect(html).toContain('daily_mutation_cap');
+    expect(html).toContain('assistant_delete_disabled');
+    expect(html).toContain('dry_run');
+  });
+});

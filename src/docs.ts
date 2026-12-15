@@ -66,7 +66,9 @@ export function docsHtml(apiBase: string, mcpUrl: string): string {
 <a href="#ep-items" class="sub">Items, moves, answers, photos</a>
 <a href="#mcp">MCP server for AI assistants</a>
 <a href="#notes">Notes for integrators</a>
-<a href="#changes">Versioning and changes</a>
+<a href="#limits">Rate limits and caps</a>
+<a href="#assistants">Guardrails for AI assistants</a>
+<a href="#versioning">Versioning and deprecation</a>
 </aside>
 <main>
 <h1>ItemStage REST API</h1>
@@ -115,10 +117,13 @@ export function docsHtml(apiBase: string, mcpUrl: string): string {
 <tr><td>400</td><td><code>bad_request</code></td><td>Malformed input or an unknown field.</td></tr>
 <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, unknown, revoked or expired key.</td></tr>
 <tr><td>403</td><td><code>forbidden</code></td><td>The key lacks the scope, or the workspace role does not allow it.</td></tr>
+<tr><td>403</td><td><code>assistant_delete_disabled</code></td><td>A delete sent through the MCP server in a workspace where assistants may not delete.</td></tr>
 <tr><td>404</td><td><code>not_found</code></td><td>No such record in this workspace.</td></tr>
 <tr><td>409</td><td><code>conflict</code></td><td>Duplicate, for example the same serial and model already in the job.</td></tr>
 <tr><td>422</td><td><code>workflow_gate</code></td><td>A workflow rule refused the move. The message is the one technicians see in the app.</td></tr>
 <tr><td>422</td><td><code>unprocessable</code></td><td>Validation: unknown disposition, option not in the list, bad image.</td></tr>
+<tr><td>429</td><td><code>rate_limited</code></td><td>Too many requests this minute from the key or the workspace. See <a href="#limits">Rate limits</a>.</td></tr>
+<tr><td>429</td><td><code>daily_mutation_cap</code></td><td>The key has used its writes for the day (2,000 by default). Reads still work.</td></tr>
 </tbody></table>
 
 <h2 id="model">How ItemStage is organised</h2>
@@ -276,13 +281,39 @@ ${table(
 <li><strong>Time in location.</strong> Every item carries <code>location_since</code> (when it arrived where it is) and lists add <code>days_in_location</code>; the CSV has <code>Location Since</code> and <code>Days In Location</code> columns. <code>GET /jobs/{id}/storage-days</code> totals the days each item spent at chosen locations inside a billing window, with <code>billable_days</code> as whole days rounded to the nearest (at least one per stay) and <code>days</code> exact. Stays are derived from the move history; an open stay counts to now.</li>
 <li><strong>Photos.</strong> Uploads land in private storage and get the same record the app writes. URLs are signed for one hour; fetch again when they expire.</li>
 <li><strong>Serial numbers.</strong> Omit <code>serial_number</code> on create to take the next number from the job's prefix and padding, the way the app does.</li>
-<li><strong>Rate limits.</strong> 120 requests per minute per API key (per client IP without a key). Over the limit the answer is <code>429</code> with <code>Retry-After: 60</code>. Batch where the API allows it: <code>/answers</code> takes many at once.</li>
+<li><strong>Rate limits.</strong> See <a href="#limits">Rate limits and caps</a>. Batch where the API allows it: <code>/answers</code> and <code>/items/move</code> take many at once.</li>
 <li><strong>Timeouts and body size.</strong> A request to the API is given 30 seconds; after that you get <code>504 upstream_timeout</code>. Request bodies over 10 MB are refused with <code>413</code>.</li>
 <li><strong>Idempotency.</strong> Creates are not idempotent. If a request times out, list before you retry.</li>
 </ul>
 
-<h2 id="changes">Versioning and changes</h2>
-<p>The path carries the major version, <code>/v1</code>. Fields are added without notice; nothing is removed or renamed inside a major version. Compliance and ITAD endpoints (sanitisation events, sampling, certificates, downstream vendors), user invites and PDF exports are planned for v1.1.</p>
+<h2 id="limits">Rate limits and caps</h2>
+<ul>
+<li><strong>Per key:</strong> 60 requests per minute. <strong>Per workspace:</strong> 300 requests per minute across all its keys. Windows are fixed and reset on the minute. Over either limit the answer is <code>429 rate_limited</code> with <code>Retry-After</code>; the message says whether the key or the workspace hit its limit. <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code> and <code>X-RateLimit-Reset</code> describe whichever window is closer to running out.</li>
+<li><strong>At the edge:</strong> api.itemstage.com and mcp.itemstage.com also allow at most 120 requests per minute per key (per client IP without a key) before a request reaches the API.</li>
+<li><strong>Daily writes:</strong> 2,000 <code>POST</code>, <code>PUT</code>, <code>PATCH</code> and <code>DELETE</code> requests per key per UTC day. Dry runs do not count. Past the cap, writes get <code>429 daily_mutation_cap</code> until midnight UTC and reads keep working. Write responses carry <code>X-Daily-Write-Limit</code>, <code>X-Daily-Write-Remaining</code> and <code>X-Daily-Write-Reset</code>. If a key needs more, email support with the key prefix.</li>
+</ul>
+
+<h2 id="assistants">Guardrails for AI assistants</h2>
+<p>Assistants act with the key of the person who connected them, so every permission and workflow rule above applies. Three more guardrails are there for them.</p>
+<ul>
+<li><strong>Dry runs.</strong> <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code> take <code>dry_run: true</code>. The request runs in full and is then rolled back. The answer is what the real call would return (moved and skipped items with reasons, rows a template would add, answers that would change) plus <code>"dry_run": true</code>. Nothing is written. Other routes refuse <code>dry_run</code> with <code>400</code>. The MCP tools ask assistants to dry-run any bulk change over 20 items and show the result first.</li>
+<li><strong>Assistants may not delete.</strong> An owner or admin can turn this on in the app under Settings, API keys (or <code>PATCH /settings</code> with <code>assistants_may_not_delete</code>). While it is on, deletes sent through the MCP server are refused with <code>403 assistant_delete_disabled</code>. An assistant cannot change the setting itself.</li>
+<li><strong>Daily write cap.</strong> 2,000 writes per key per day, as above, so a runaway loop cannot rewrite a workspace.</li>
+</ul>
+<p>Every MCP tool also carries the standard hints: <code>readOnlyHint</code> on reads, <code>destructiveHint</code> on deletes and revokes, <code>idempotentHint</code> where repeating a call changes nothing more, and <code>openWorldHint: false</code> (tools only touch your workspace).</p>
+
+<h2 id="versioning">Versioning and deprecation</h2>
+<p>The path carries the major version, <code>/v1</code>. Within v1 we keep existing integrations working.</p>
+<p><strong>Breaking changes</strong> are announced at least <strong>90 days</strong> before they take effect. A change is breaking when a client written against these docs could stop working: removing or renaming an endpoint, field or parameter; changing a field's type or meaning; making a parameter required; refusing requests that work today; changing an error code or status a client may branch on; or changing the scope or role a route needs. Security fixes that protect customer data can ship at once, with the reason in the changelog.</p>
+<p><strong>Additive changes</strong> ship without notice: new endpoints, optional parameters, response fields, headers, and new values in open-ended fields such as a skipped item's <code>reason</code>. Ignore fields you do not know.</p>
+<p><strong>Deprecated routes</strong> answer with a <code>Deprecation</code> header (<a href="https://www.rfc-editor.org/rfc/rfc9745">RFC 9745</a>), a <code>Sunset</code> header with the date after which they may stop working (<a href="https://www.rfc-editor.org/rfc/rfc8594">RFC 8594</a>), and a <code>Link</code> to this section with <code>rel="deprecation"</code>. Nothing is deprecated today.</p>
+<p><strong>A new major version</strong> (<code>/v2</code>) is only for a redesign that cannot be made additively, and v1 keeps running alongside it for at least the notice period. Every change, additive ones included, is listed by date in the <a href="#changelog">changelog</a> below.</p>
+<p>Compliance and ITAD endpoints (sanitisation events, sampling, certificates, downstream vendors), user invites and PDF exports are planned for v1.1.</p>
+
+<h3 id="changelog">Changelog</h3>
+<ul>
+<li><strong>2026-12-15.</strong> Added: a workspace limit of 300 requests per minute across all keys; a daily cap of 2,000 writes per key (<code>429 daily_mutation_cap</code>); <code>dry_run</code> on <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code>; the <code>assistants_may_not_delete</code> setting (<code>403 assistant_delete_disabled</code>); this versioning policy. No breaking changes.</li>
+</ul>
 <p>Questions or a bug: <a href="mailto:support@itemstage.com">support@itemstage.com</a>. Include the <code>x-request-id</code>.</p>
 </main>
 </div>
