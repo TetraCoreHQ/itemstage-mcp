@@ -197,18 +197,27 @@ ${table(
   row('PATCH', '/jobs/{id}', 'write', 'Name, description, loss type, active flag, serial settings') +
   row('DELETE', '/jobs/{id}', 'write', 'Delete (refused while it has items)') +
   row('POST', '/jobs/{id}/apply-template', 'write', 'Copy a template into the job') +
-  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several. <code>?format=html</code> or <code>?format=pdf</code> for the chain-of-custody report; <code>?format=xlsx</code> for the contents spreadsheet, <code>?format=xlsx_zip</code> for it with the photos (files from the REST API; the MCP tool returns the CSV)') +
+  row('GET', '/jobs/{id}/export', 'read', 'CSV of every item with current answers; one column per stage where a question was answered at several. <code>?format=html</code> or <code>?format=pdf</code> for the chain-of-custody report; <code>?format=xlsx</code> for the contents spreadsheet (with RCV and ACV), <code>?format=xlsx_zip</code> for it with the photos; <code>?format=nonsalvage_csv</code> or <code>nonsalvage_xlsx</code> for the non-salvage list (files from the REST API; the MCP tools return the CSVs)') +
+  row('GET', '/jobs/{id}/valuation', 'read', 'RCV and ACV sums (cents) for total-loss items and the whole non-salvage list. Entered values only; nothing is priced') +
+  row('GET', '/jobs/{id}/non-salvage', 'read', 'Total-loss and negative-disposition items with quantity, age, RCV, ACV, LKQ note, plus totals') +
+  row('PUT', '/jobs/{id}/carrier-program', 'write', 'Link a carrier program (<code>{ "program_id" }</code>, null unlinks; owner or admin). Adds its questions to the job; takes <code>dry_run</code>') +
+  row('GET', '/carrier-programs', 'read', 'Carrier / TPA programs: photo minimums per stage and required questions') +
+  row('POST', '/carrier-programs', 'admin', 'Add a program; takes <code>dry_run</code>') +
+  row('GET', '/carrier-programs/{id}', 'read', 'Program detail with linked jobs') +
+  row('PATCH', '/carrier-programs/{id}', 'admin', 'Change or archive (<code>is_active: false</code>); takes <code>dry_run</code>') +
+  row('DELETE', '/carrier-programs/{id}', 'admin', 'Delete a program') +
   row('POST', '/jobs/{id}/import', 'write', 'Create items from a CSV (owner or admin); takes <code>dry_run</code>') +
   row('GET', '/reports/technician-throughput', 'read', 'Items per active hour per person (owner or admin); <code>?job_id</code>, <code>?from</code>, <code>?to</code>') +
   row('GET', '/reports/stage-aging', 'read', 'Items longest in their current stage (owner or admin)') +
   row('GET', '/reports/stuck-items', 'read', 'Items over the hours threshold for their stage; <code>?thresholds=1:48,2:72</code>, <code>?default_hours</code>') +
   row('GET', '/reports/stage-bottlenecks', 'read', 'Median and 90th percentile hours per stage, and what is there now (owner or admin)') +
-  row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing') +
+  row('GET', '/jobs/{id}/storage-days', 'read', 'Days each item spent at the chosen locations, <code>?location_ids=&amp;from=&amp;to=</code>; the storage invoice backing. Rows carry vault <code>aisle</code>/<code>bay</code>/<code>shelf</code>/<code>bin</code>; <code>aisle_bay_groups</code> totals them') +
+  row('GET', '/vault', 'read', 'Every location with coordinates, capacity and what is there now (a container counts as one), with capacity warnings; <code>?job_id</code>') +
   row('GET', '/jobs/{id}/locations', 'read', 'Locations with their path') +
-  row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival') +
+  row('POST', '/jobs/{id}/locations', 'write', 'Add a location; <code>parent_id</code> nests it in an area; <code>asks_destination</code> asks "Delivered to" on arrival; vault <code>aisle</code>, <code>bay</code>, <code>shelf</code>, <code>bin</code>, <code>capacity</code>') +
   row('GET', '/jobs/{id}/scan', 'read', '<code>?payload=</code> a scanned serial or location label; returns the item or the location') +
   row('GET', '/locations/{id}', 'read', 'Location detail with its label <code>code</code> and <code>scan_payload</code>') +
-  row('PATCH', '/locations/{id}', 'write', 'Edit, move under another area, toggle <code>asks_destination</code>') +
+  row('PATCH', '/locations/{id}', 'write', 'Edit, move under another area, toggle <code>asks_destination</code>, set vault coordinates and capacity') +
   row('DELETE', '/locations/{id}', 'write', 'Delete (refused while in use)') +
   row('GET', '/jobs/{id}/team', 'read', 'Team records') +
   row('POST', '/jobs/{id}/team', 'write', 'Add a team member') +
@@ -247,7 +256,8 @@ ${table(
   row('GET', '/items/{id}', 'read', 'Detail with stage, job, location path, photo counts') +
   row('PATCH', '/items/{id}', 'write', 'Edit fields (stage and location change through the two endpoints below)') +
   row('DELETE', '/items/{id}', 'write', 'Delete an item and its photos (owner or admin)') +
-  row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules') +
+  row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules and the carrier program of the job') +
+  row('GET', '/items/{id}/program-check', 'read', 'What the carrier program still needs at the current stage: <code>photos_missing</code>, <code>questions_missing</code>') +
   row('POST', '/items/{id}/move', 'write', '<code>{ location_id | location_code, notes?, photo_id?, destination? }</code>, logged in history') +
   row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
   row('GET', '/items/{id}/contents', 'read', 'Items directly inside this item (any item can be a container); each row carries its own <code>child_count</code>') +
@@ -395,7 +405,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 </ul>
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 101 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 112 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
@@ -457,6 +467,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 
 <h3 id="changelog">Changelog</h3>
 <ul>
+<li><strong>2026-12-17.</strong> Added: valuation fields on items (<code>quantity</code>, <code>age_years</code>, <code>rcv_cents</code>, <code>acv_cents</code>, <code>lkq_note</code>, <code>total_loss</code>, <code>valuation_source</code>), <code>/jobs/{id}/valuation</code>, <code>/jobs/{id}/non-salvage</code> and the <code>nonsalvage_csv</code> / <code>nonsalvage_xlsx</code> export formats; vault coordinates and capacity on locations and <code>/vault</code>; carrier programs (<code>/carrier-programs</code>, <code>PUT /jobs/{id}/carrier-program</code>, <code>/items/{id}/program-check</code>). Advancing an item in a job with a carrier program can now be refused for the program's photos or answers. No breaking changes.</li>
 <li><strong>2026-12-15.</strong> Added: <a href="#webhooks">webhooks</a> (<code>/webhooks</code>, signed deliveries with retries); <a href="#service-keys">service keys</a> (<code>principal_type</code> on <code>POST /api-keys</code>, <code>POST /api-keys/{id}/convert-to-service</code>); the <a href="#idempotency"><code>Idempotency-Key</code></a> header; chain-of-custody reports as HTML and PDF (<code>/items/{id}/custody.html</code>, <code>/items/{id}/custody.pdf</code>, <code>format</code> on <code>GET /jobs/{id}/export</code>). Every request is now bound to its key's workspace.</li>
 <li><strong>2026-12-15.</strong> Added: a workspace limit of 300 requests per minute across all keys; a daily cap of 2,000 writes per key (<code>429 daily_mutation_cap</code>); <code>dry_run</code> on <code>POST /items/move</code>, <code>POST /items/{id}/contents</code>, <code>POST /jobs/{id}/apply-template</code> and <code>PUT /items/{id}/answers</code>; the <code>assistants_may_not_delete</code> setting (<code>403 assistant_delete_disabled</code>); this versioning policy. No breaking changes.</li>
 </ul>
