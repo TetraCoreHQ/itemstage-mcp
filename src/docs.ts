@@ -256,7 +256,7 @@ ${table(
   row('GET', '/items/{id}', 'read', 'Detail with stage, job, location path, photo counts') +
   row('PATCH', '/items/{id}', 'write', 'Edit fields (stage and location change through the two endpoints below)') +
   row('DELETE', '/items/{id}', 'write', 'Delete an item and its photos (owner or admin)') +
-  row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules and the job's carrier program') +
+  row('POST', '/items/{id}/advance', 'write', 'Next stage, checked against the workspace rules and the carrier program of the job') +
   row('GET', '/items/{id}/program-check', 'read', 'What the carrier program still needs at the current stage: <code>photos_missing</code>, <code>questions_missing</code>') +
   row('POST', '/items/{id}/move', 'write', '<code>{ location_id | location_code, notes?, photo_id?, destination? }</code>, logged in history') +
   row('POST', '/items/move', 'write', 'Many items, one location, one transaction: <code>{ item_ids | serials + job_id, location_id | location_code, notes?, destination? }</code>; refusals come back in <code>skipped</code>') +
