@@ -1,5 +1,5 @@
 /**
- * Tool table: one MCP tool per ItemStage REST API operation (88 in v1).
+ * Tool table: one MCP tool per ItemStage REST API operation (89 in v1).
  *
  * Each tool names the HTTP method and path template of the API call it makes.
  * Input fields that appear in the path as `{name}` are substituted; fields
@@ -244,6 +244,7 @@ export const TOOLS: ToolDef[] = [
   }, idempotent: true }),
   t({ name: 'delete_item', title: 'Remove an item', description: 'Remove an item (owner or admin). It is hidden from lists and exports, its history is kept, and it can be restored for 30 days. Refused while it has items inside.', method: 'DELETE', path: '/items/{id}', scope: 'write', input: { id: uuid('Item id'), reason: z.string().max(500).optional().describe('Why it is being removed; kept in the item history') }, query: ['reason'], destructive: true }),
   t({ name: 'restore_item', title: 'Restore a removed item', description: 'Bring back an item removed in the last 30 days, with its history and photos.', method: 'POST', path: '/items/{id}/restore', scope: 'write', input: { id: uuid('Item id') }, idempotent: true }),
+  t({ name: 'list_removed', title: 'Removed items and photos', description: 'Items and photos removed from a job, with who removed them, when, why, and until when they can be restored (owner or admin).', method: 'GET', path: '/jobs/{id}/removed', scope: 'read', input: { id: uuid('Job id') }, readOnly: true }),
   t({ name: 'get_item_events', title: 'Item events', description: 'Everything recorded for an item, oldest first: stage and location moves, answers, photos, removals and restores, with who and when.', method: 'GET', path: '/items/{id}/events', scope: 'read', input: { id: uuid('Item id') }, readOnly: true }),
   t({ name: 'advance_item', title: 'Advance to the next stage', description: 'Move an item to the next stage. The workspace\'s gates apply: required questions, photo minimums, disposition rule. A refusal explains exactly what is missing.', method: 'POST', path: '/items/{id}/advance', scope: 'write', input: { id: uuid('Item id') } }),
   t({ name: 'move_item', title: 'Move to a location', description: 'Move an item to another location in the same job, logging who, when, notes and an optional photo. Name the location by id or by the code on its label. Refused while a required location-bound question is unanswered.', method: 'POST', path: '/items/{id}/move', scope: 'write', input: {

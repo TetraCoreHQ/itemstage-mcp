@@ -260,6 +260,7 @@ ${table(
   row('POST', '/photos/{id}/restore', 'write', 'Restore a photo removed in the last 30 days') +
   row('POST', '/items/{id}/restore', 'write', 'Restore an item removed in the last 30 days') +
   row('GET', '/items/{id}/events', 'read', 'Everything recorded for an item, oldest first') +
+  row('GET', '/jobs/{id}/removed', 'read', 'Items and photos removed from a job, and until when they can be restored (owner or admin)') +
   row('GET', '/items/{id}/custody.html', 'read', 'The item\'s chain-of-custody report as print-ready HTML') +
   row('GET', '/items/{id}/custody.pdf', 'read', 'The same report as a PDF'),
 )}
@@ -382,7 +383,7 @@ def verify_itemstage(raw_body: bytes, header: str, secret: str, tolerance: int =
 </ul>
 
 <h2 id="mcp">MCP server for AI assistants</h2>
-<p>The same API is available to Claude and other MCP clients as 88 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
+<p>The same API is available to Claude and other MCP clients as 89 tools, one per endpoint, at <code>${mcpUrl}</code>. Authentication is the same key, sent as a bearer token. The assistant sees the same refusals and messages a technician would, so it can fix what is missing and retry.</p>
 <p><strong>Claude Code</strong></p>
 <pre><code>claude mcp add --transport http itemstage ${mcpUrl} \\
   --header "Authorization: Bearer isk_live_…"</code></pre>
