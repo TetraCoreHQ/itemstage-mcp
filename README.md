@@ -134,6 +134,12 @@ Local stdio build: `npm run build && ITEMSTAGE_API_KEY=… node dist/bin.js`.
 Release: bump `version` in `package.json` and `server.json` together, then
 push a `v*` tag; the Publish workflow handles npm and the registry.
 
+## Try it on Glama
+
+[![ItemStage MCP server](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp/badges/score.svg)](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp)
+
+The [Glama listing](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp) lets you browse the server's tools and check its quality score before you install it, and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## License
 
 MIT.
