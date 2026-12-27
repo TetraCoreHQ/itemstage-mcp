@@ -1,6 +1,6 @@
 {
   "name": "@itemstage/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for ItemStage: jobs, items, locations, process questions, photos and workflow moves for AI assistants. Hosted at mcp.itemstage.com or run locally over stdio.",
   "license": "MIT",
   "mcpName": "io.github.TetraCoreHQ/itemstage-mcp",

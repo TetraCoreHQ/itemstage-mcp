@@ -4,7 +4,7 @@ import { ApiClient, ApiError } from './client.js';
 import { TOOLS, buildRequest, type ToolDef } from './tools.js';
 
 export const SERVER_NAME = 'itemstage';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 export const INSTRUCTIONS = [
   'ItemStage tracks physical items (contents restoration, ITAD) through four workflow stages inside jobs.',
