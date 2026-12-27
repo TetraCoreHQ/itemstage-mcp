@@ -4,8 +4,10 @@ Lets an AI assistant work inside an ItemStage workspace: list and create jobs,
 set up areas and racks, register items, move them between locations and
 stages, answer process questions, upload photos, export CSVs and manage
 workflow settings. Every tool is a thin wrapper over one operation of the
-[ItemStage REST API v1](https://github.com/TetraCoreHQ/itemstage/blob/main/docs/API.md),
+[ItemStage REST API v1](https://api.itemstage.com/docs),
 so the same permissions and workflow gates apply as in the app.
+
+Product: <https://itemstage.com> · Developers: <https://itemstage.com/developers> · API reference: <https://api.itemstage.com/docs>
 
 - **Hosted endpoint:** `https://mcp.itemstage.com/mcp` (streamable HTTP)
 - **Auth:** `Authorization: Bearer isk_live_…`. Create a key in the ItemStage
@@ -131,6 +133,12 @@ Local stdio build: `npm run build && ITEMSTAGE_API_KEY=… node dist/bin.js`.
 
 Release: bump `version` in `package.json` and `server.json` together, then
 push a `v*` tag; the Publish workflow handles npm and the registry.
+
+## Try it on Glama
+
+[![ItemStage MCP server](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp/badges/score.svg)](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp)
+
+The [Glama listing](https://glama.ai/mcp/servers/TetraCoreHQ/itemstage-mcp) lets you browse the server's tools and check its quality score before you install it, and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ## License
 
